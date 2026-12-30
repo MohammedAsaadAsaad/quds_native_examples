@@ -1,0 +1,327 @@
+# Quds UI — Reusable Cross-Platform Native GUI Package (Linux X11/FreeType & Windows Win32/GDI)
+# Supports Host OS TrueType Fonts, Arabic Contextual Shaping + BiDi, Fluent Dark Controls & Zero-Alloc Slice<u8> Sprites
+
+extern "C" header "quds_ui_platform.h":
+  qui_init(title: String, width: int, height: int) -> bool
+  qui_shutdown() -> void
+  qui_is_running() -> bool
+  qui_poll_events() -> void
+  qui_present() -> void
+  qui_sleep_ms(ms: int) -> void
+  qui_save_bmp(path: String) -> bool
+
+  qui_width() -> int
+  qui_height() -> int
+  qui_mouse_x() -> int
+  qui_mouse_y() -> int
+  qui_mouse_down() -> bool
+  qui_mouse_clicked() -> bool
+  qui_mouse_double_clicked() -> bool
+  qui_mouse_right_clicked() -> bool
+  qui_wheel_delta() -> int
+  qui_poll_key() -> int
+  qui_has_input_event() -> bool
+  qui_platform_name() -> String
+  qui_font_name() -> String
+
+  qui_clear(rgb: int) -> void
+  qui_px(x: int, y: int, rgb: int) -> void
+  qui_rect(x: int, y: int, w: int, h: int, rgb: int) -> void
+  qui_rect_a(x: int, y: int, w: int, h: int, rgb: int, alpha: int) -> void
+  qui_rect_outline(x: int, y: int, w: int, h: int, rgb: int) -> void
+  qui_rrect(x: int, y: int, w: int, h: int, r: int, rgb: int) -> void
+  qui_rrect_a(x: int, y: int, w: int, h: int, r: int, rgb: int, alpha: int) -> void
+  qui_rrect_outline(x: int, y: int, w: int, h: int, r: int, rgb: int) -> void
+  qui_line(x0: int, y0: int, x1: int, y1: int, rgb: int, thickness: int) -> void
+  qui_circle_a(cx: int, cy: int, r: int, rgb: int, alpha: int) -> void
+  qui_clip_set(x: int, y: int, w: int, h: int) -> void
+  qui_clip_reset() -> void
+
+  qui_text(x: int, y: int, text: String, rgb: int, scale: int) -> void
+  qui_text_bold(x: int, y: int, text: String, rgb: int, scale: int) -> void
+  qui_text_width(text: String, scale: int) -> int
+
+# =========================================================================
+# Fluent Dark Theme Palette
+# =========================================================================
+pub const COL_BG           = 0x19191B
+pub const COL_TITLEBAR     = 0x141416
+pub const COL_SURFACE      = 0x1E1E22
+pub const COL_ELEVATED     = 0x26262C
+pub const COL_INPUT        = 0x232329
+pub const COL_HOVER        = 0x2E2E36
+pub const COL_SELECT       = 0x1E3A54
+pub const COL_BORDER       = 0x303038
+pub const COL_BORDER_LIGHT = 0x454552
+
+pub const COL_TEXT         = 0xF3F3F6
+pub const COL_TEXT_SUB     = 0xB5B5C0
+pub const COL_TEXT_MUTED   = 0x7D7D8A
+
+pub const COL_ACCENT       = 0x60CDFF
+pub const COL_ACCENT_DARK  = 0x164E70
+pub const COL_OK           = 0x47D16C
+pub const COL_WARN         = 0xF5A623
+pub const COL_DANGER       = 0xE8535B
+
+# =========================================================================
+# Safe Window, Input & Canvas Wrappers
+# =========================================================================
+pub init_window(title: String, width: int, height: int) -> bool:
+  var ok = false
+  unsafe:
+    ok = qui_init(title, width, height)
+  return ok
+
+pub shutdown() -> void:
+  unsafe:
+    qui_shutdown()
+
+pub is_running() -> bool:
+  var r = false
+  unsafe:
+    r = qui_is_running()
+  return r
+
+pub poll_events() -> void:
+  unsafe:
+    qui_poll_events()
+
+pub present() -> void:
+  unsafe:
+    qui_present()
+
+pub sleep_ms(ms: int) -> void:
+  unsafe:
+    qui_sleep_ms(ms)
+
+pub save_bmp(path: String) -> bool:
+  var ok = false
+  unsafe:
+    ok = qui_save_bmp(path)
+  return ok
+
+pub width() -> int:
+  var v = 0
+  unsafe:
+    v = qui_width()
+  return v
+
+pub height() -> int:
+  var v = 0
+  unsafe:
+    v = qui_height()
+  return v
+
+pub mouse_x() -> int:
+  var v = 0
+  unsafe:
+    v = qui_mouse_x()
+  return v
+
+pub mouse_y() -> int:
+  var v = 0
+  unsafe:
+    v = qui_mouse_y()
+  return v
+
+pub mouse_down() -> bool:
+  var v = false
+  unsafe:
+    v = qui_mouse_down()
+  return v
+
+pub mouse_clicked() -> bool:
+  var v = false
+  unsafe:
+    v = qui_mouse_clicked()
+  return v
+
+pub mouse_double_clicked() -> bool:
+  var v = false
+  unsafe:
+    v = qui_mouse_double_clicked()
+  return v
+
+pub mouse_right_clicked() -> bool:
+  var v = false
+  unsafe:
+    v = qui_mouse_right_clicked()
+  return v
+
+pub wheel_delta() -> int:
+  var v = 0
+  unsafe:
+    v = qui_wheel_delta()
+  return v
+
+pub poll_key() -> int:
+  var v = 0
+  unsafe:
+    v = qui_poll_key()
+  return v
+
+pub has_input_event() -> bool:
+  var v = false
+  unsafe:
+    v = qui_has_input_event()
+  return v
+
+pub platform_name() -> String:
+  var s = ""
+  unsafe:
+    s = qui_platform_name()
+  return s
+
+pub font_name() -> String:
+  var s = ""
+  unsafe:
+    s = qui_font_name()
+  return s
+
+pub clear(rgb: int) -> void:
+  unsafe:
+    qui_clear(rgb)
+
+pub px(x: int, y: int, rgb: int) -> void:
+  unsafe:
+    qui_px(x, y, rgb)
+
+pub rect(x: int, y: int, w: int, h: int, rgb: int) -> void:
+  unsafe:
+    qui_rect(x, y, w, h, rgb)
+
+pub rect_a(x: int, y: int, w: int, h: int, rgb: int, alpha: int) -> void:
+  unsafe:
+    qui_rect_a(x, y, w, h, rgb, alpha)
+
+pub rect_outline(x: int, y: int, w: int, h: int, rgb: int) -> void:
+  unsafe:
+    qui_rect_outline(x, y, w, h, rgb)
+
+pub rrect(x: int, y: int, w: int, h: int, r: int, rgb: int) -> void:
+  unsafe:
+    qui_rrect(x, y, w, h, r, rgb)
+
+pub rrect_a(x: int, y: int, w: int, h: int, r: int, rgb: int, alpha: int) -> void:
+  unsafe:
+    qui_rrect_a(x, y, w, h, r, rgb, alpha)
+
+pub rrect_outline(x: int, y: int, w: int, h: int, r: int, rgb: int) -> void:
+  unsafe:
+    qui_rrect_outline(x, y, w, h, r, rgb)
+
+pub line(x0: int, y0: int, x1: int, y1: int, rgb: int, thickness: int) -> void:
+  unsafe:
+    qui_line(x0, y0, x1, y1, rgb, thickness)
+
+pub circle_a(cx: int, cy: int, r: int, rgb: int, alpha: int) -> void:
+  unsafe:
+    qui_circle_a(cx, cy, r, rgb, alpha)
+
+pub clip_set(x: int, y: int, w: int, h: int) -> void:
+  unsafe:
+    qui_clip_set(x, y, w, h)
+
+pub clip_reset() -> void:
+  unsafe:
+    qui_clip_reset()
+
+pub text(x: int, y: int, s: String, rgb: int, scale: int) -> void:
+  unsafe:
+    qui_text(x, y, s, rgb, scale)
+
+pub text_bold(x: int, y: int, s: String, rgb: int, scale: int) -> void:
+  unsafe:
+    qui_text_bold(x, y, s, rgb, scale)
+
+pub text_width(s: String, scale: int) -> int:
+  var w = 0
+  unsafe:
+    w = qui_text_width(s, scale)
+  return w
+
+# =========================================================================
+# High-Level Helpers: Hit Test, RTL/LTR Text, UTF-8 Truncation & Controls
+# =========================================================================
+pub hit(mx: int, my: int, x: int, y: int, w: int, h: int) -> bool:
+  return mx >= x and mx < (x + w) and my >= y and my < (y + h)
+
+pub draw_text_right(right_x: int, y: int, s: String, rgb: int, scale: int, bold: bool) -> void:
+  w = text_width(s, scale)
+  if bold:
+    bw = (w * 112) / 100 + 2
+    text_bold(right_x - bw, y, s, rgb, scale)
+  else:
+    text(right_x - w, y, s, rgb, scale)
+
+pub draw_text_centered(x: int, y: int, w: int, s: String, rgb: int, scale: int, bold: bool) -> void:
+  tw = text_width(s, scale)
+  if bold:
+    bw = (tw * 108) / 100
+    text_bold(x + (w - bw) / 2, y, s, rgb, scale)
+  else:
+    text(x + (w - tw) / 2, y, s, rgb, scale)
+
+# Codepoint-safe UTF-8 truncation using built-in String.charSlice()
+pub truncate_text(s: String, max_px: int, scale: int) -> String:
+  if max_px <= 16:
+    return "..."
+  if text_width(s, scale) <= max_px:
+    return s
+  n = s.charLength
+  if n <= 2:
+    return s
+  var cut = n - 1
+  while cut > 1:
+    cand = s.charSlice(0, cut) + "..."
+    if text_width(cand, scale) <= max_px:
+      return cand
+    cut = cut - 1
+  return "..."
+
+# Zero-alloc indexed sprite renderer taking Slice<u8> (works directly with embed_bytes!)
+pub draw_indexed_sprite(x: int, y: int, w: int, h: int, pixels: Slice<u8>, palette: Slice<int>) -> void:
+  if pixels.length < w * h:
+    return
+  var py = 0
+  while py < h:
+    var px_i = 0
+    while px_i < w:
+      idx = pixels[py * w + px_i] to int
+      if idx > 0 and idx < palette.length:
+        px(x + px_i, y + py, palette[idx])
+      px_i = px_i + 1
+    py = py + 1
+
+# Reusable Fluent Dark Button (returns true if clicked this frame)
+pub button(x: int, y: int, w: int, h: int, label: String, accent: bool, mx: int, my: int, clicked: bool) -> bool:
+  hovered = hit(mx, my, x, y, w, h)
+  bg = if accent: (if hovered: 0x76D6FF else: COL_ACCENT) else: (if hovered: COL_HOVER else: COL_ELEVATED)
+  bdr = if accent: COL_ACCENT else: (if hovered: COL_BORDER_LIGHT else: COL_BORDER)
+  fg = if accent: 0x101318 else: COL_TEXT
+  rrect(x, y, w, h, 6, bg)
+  rrect_outline(x, y, w, h, 6, bdr)
+  draw_text_centered(x, y + (h - 14) / 2, w, label, fg, 1, accent)
+  return hovered and clicked
+
+# Reusable Fluent Dark Card Container
+pub card(x: int, y: int, w: int, h: int, title: String, is_rtl: bool) -> void:
+  rrect(x, y, w, h, 8, COL_SURFACE)
+  rrect_outline(x, y, w, h, 8, COL_BORDER)
+  if title.byteLength > 0:
+    if is_rtl:
+      draw_text_right(x + w - 16, y + 12, title, COL_TEXT, 1, true)
+    else:
+      text_bold(x + 16, y + 12, title, COL_TEXT, 1)
+    rect(x + 14, y + 36, w - 28, 1, COL_BORDER)
+
+# Reusable Fluent Progress Bar
+pub progress_bar(x: int, y: int, w: int, h: int, pct: int, fill_col: int) -> void:
+  var p = pct
+  if p < 0: p = 0
+  if p > 100: p = 100
+  rrect(x, y, w, h, h / 2, COL_ELEVATED)
+  fw = (w * p) / 100
+  if fw > 0:
+    rrect(x, y, fw, h, h / 2, fill_col)

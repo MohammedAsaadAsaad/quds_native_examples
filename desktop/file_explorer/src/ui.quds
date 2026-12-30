@@ -95,23 +95,18 @@ pub ext_color(ext: String) -> int:
     return COL_FOLDER
   return COL_DOC
 
-# UTF-8 boundary-safe truncation (never splits a multi-byte Arabic codepoint!)
+# Codepoint-safe UTF-8 truncation using built-in String.charSlice() (never splits multi-byte Arabic characters!)
 pub truncate_text(s: String, max_px: int, scale: int) -> String:
   if max_px <= 16:
     return "..."
   if sys.text_width(s, scale) <= max_px:
     return s
-  n = s.byteLength
-  if n <= 3:
+  n = s.charLength
+  if n <= 2:
     return s
   var cut = n - 1
   while cut > 1:
-    # Step back past UTF-8 continuation bytes (0x80..0xBF)
-    while cut > 1 and s.byteAt(cut) >= 128 and s.byteAt(cut) < 192:
-      cut = cut - 1
-    if cut <= 1:
-      break
-    cand = s.slice(0, cut) + "..."
+    cand = s.charSlice(0, cut) + "..."
     if sys.text_width(cand, scale) <= max_px:
       return cand
     cut = cut - 1
@@ -152,29 +147,27 @@ pub draw_text_right(right_x: int, y: int, s: String, rgb: int, scale: int, bold:
     sys.text(right_x - w, y, s, rgb, scale)
 
 # =========================================================================
-# Embedded Binary App Badge & Vector Icons
+# Embedded Binary App Badge (Zero-Alloc Slice<u8>) & Vector Icons
 # =========================================================================
 
-pub draw_app_icon(x: int, y: int) -> void:
-  # Renders the 20x20 Explorer badge directly from compile-time embed_bytes("assets/app_badge.bin")
+const BADGE_PALETTE: [int; 6] = [0, COL_FOLDER_BACK, COL_FOLDER, COL_FOLDER_SHINE, COL_ACCENT, 0x2684B8]
+
+pub draw_indexed_sprite(x: int, y: int, w: int, h: int, pixels: Slice<u8>, palette: Slice<int>) -> void:
+  if pixels.length < w * h:
+    return
   var py = 0
-  while py < 20:
-    var px = 0
-    while px < 20:
-      idx = py * 20 + px
-      c = APP_BADGE[idx] to int
-      if c == 1:
-        sys.px(x + px, y + py, COL_FOLDER_BACK)
-      else if c == 2:
-        sys.px(x + px, y + py, COL_FOLDER)
-      else if c == 3:
-        sys.px(x + px, y + py, COL_FOLDER_SHINE)
-      else if c == 4:
-        sys.px(x + px, y + py, COL_ACCENT)
-      else if c == 5:
-        sys.px(x + px, y + py, 0x2684B8)
-      px = px + 1
+  while py < h:
+    var px_i = 0
+    while px_i < w:
+      c = pixels[py * w + px_i] to int
+      if c > 0 and c < palette.length:
+        sys.px(x + px_i, y + py, palette[c])
+      px_i = px_i + 1
     py = py + 1
+
+pub draw_app_icon(x: int, y: int) -> void:
+  # Passes compile-time embed_bytes("assets/app_badge.bin") as a zero-copy Slice<u8>
+  draw_indexed_sprite(x, y, 20, 20, APP_BADGE, BADGE_PALETTE)
 
 pub draw_folder_small(x: int, y: int) -> void:
   sys.rrect(x + 1, y + 2, 7, 4, 1, COL_FOLDER_BACK)

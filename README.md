@@ -18,7 +18,8 @@
 ### 🎨 تطبيقات سطح المكتب (`desktop/`)
 | التطبيق | الوصف | الحجم التنفيذي |
 |---|---|---|
-| [`desktop/file_explorer`](desktop/file_explorer) | **مستعرض الملفات (Quds File Explorer)** — مستعرض ملفات كامل بواجهة متعددة التبويبات، مسار تفاعلي (`Breadcrumb`)، بحث فوري، 3 طرق عرض (`Details` / `Large Icons` / `This PC`)، لوحة معاينة نصية و `Hex` حية، وعمليات ملفات حقيقية على Windows و Linux | **242 KB** (Linux) / **370 KB** (Win64) |
+| [`desktop/file_explorer`](desktop/file_explorer) | **مستعرض الملفات (Quds File Explorer)** — مستعرض ملفات ثنائي اللغة (عربي RTL / إنجليزي LTR) بخطوط النظام المستضيف، أصول مدمجة عبر `embed_bytes`/`embed_text`، شرائح `Slice<u8>`، وبناء متعدد المنصات بأمر واحد | **~240 KB** (Linux) / **~355 KB** (Win64) |
+| [`desktop/ui_showcase`](desktop/ui_showcase) | **استعراض حزمة `quds_ui`** — تطبيق ثنائي اللغة مكتوب **100% بلغة قدس بدون أي ملف C** يعتمد على حزمة `packages/quds_ui` ويترجم لـ Linux و Windows بأمر واحد | **~110 KB** (Linux) / **~260 KB** (Win64) |
 | [`desktop/gui_studio`](desktop/gui_studio) | **Quds Studio GUI** — تطبيق رسومي متعدد المنصات يعمل مباشرة على X11 و Win32 GDI و Cocoa بدون أي SDK خارجي | **55 KB** (Linux) / **138 KB** (Win64) |
 
 ### 🌐 الشبكات والخوادم (`network/`)
@@ -34,20 +35,21 @@
 ### 📦 الحزم المشتركة (`packages/`)
 | الحزمة | الوصف |
 |---|---|
+| [`packages/quds_ui`](packages/quds_ui) | حزمة واجهات رسومية متعددة المنصات (X11/FreeType + Win32/GDI + خطوط النظام + تشكيل عربي/BiDi + عناصر Fluent Dark) مع توريث تلقائي لمكتبات المنصة عبر `[target.linux]` و `[target.windows]` |
 | [`packages/quds_kit`](packages/quds_kit) | حزمة قابلة لإعادة الاستخدام (`hash`, `http`, `text`) توضّح نظام الوحدات (`use ... as ...`) والتصدير الصريح (`pub`) |
 
 ## التشغيل السريع
 
 ```bash
-# مثال 1: بناء وتشغيل مدير المهام
-cd system/task_manager
+# مثال 1: بناء تطبيق رسومي خالص بلغة قدس لـ Linux و Windows بأمر واحد
+cd desktop/ui_showcase
 quds build --release
-./quds_taskmgr
+quds build --release --target windows-x86_64
 
-# مثال 2: بناء وتشغيل أداة سطر الأوامر مع الحزمة المحلية
-cd cli/cli_analyzer
+# مثال 2: بناء مستعرض الملفات لـ Linux و Windows بأمر واحد
+cd desktop/file_explorer
 quds build --release
-./quds_scan README.md
+quds build --release --target windows-x86_64
 ```
 
 > راجع ملف `README.md` داخل كل مثال للتفاصيل الكاملة وأوامر البناء على Linux و Windows و QEMU.

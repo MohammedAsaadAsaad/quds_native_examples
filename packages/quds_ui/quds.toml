@@ -1,0 +1,16 @@
+[package]
+name = "quds_ui"
+version = "0.1.0"
+lib = "src/lib.quds"
+
+[build]
+include_dirs = ["native"]
+c_sources = ["native/quds_ui_platform.c"]
+
+[target.linux]
+include_dirs = ["/usr/include/freetype2"]
+links = ["X11", "freetype", "fontconfig"]
+
+[target.windows]
+links = ["gdi32", "user32"]
+ldflags = ["-mwindows"]

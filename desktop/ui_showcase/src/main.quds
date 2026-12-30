@@ -1,0 +1,166 @@
+# Quds UI Showcase — Pure Quds Bilingual Desktop App (0 lines of C in app!)
+# Imports packages/quds_ui which automatically supplies X11/FreeType (Linux) & Win32/GDI (Windows)
+
+use quds_ui as ui
+
+const LOGO_SPRITE: [u8; 64] = [
+  0,0,1,1,1,1,0,0,
+  0,1,2,2,2,2,1,0,
+  1,2,3,3,3,2,2,1,
+  1,2,3,0,0,3,2,1,
+  1,2,3,0,0,3,2,1,
+  1,2,2,3,3,2,2,1,
+  0,1,2,2,2,3,1,0,
+  0,0,1,1,1,1,3,0
+]
+const LOGO_PALETTE: [int; 4] = [0, 0x164E70, 0x60CDFF, 0xF2C94C]
+
+draw_scaled_logo(x: int, y: int, px_size: int, sprite: Slice<u8>, pal: Slice<int>) -> void:
+  var r = 0
+  while r < 8:
+    var c = 0
+    while c < 8:
+      idx = sprite[r * 8 + c] to int
+      if idx > 0 and idx < pal.length:
+        ui.rect(x + c * px_size, y + r * px_size, px_size, px_size, pal[idx])
+      c = c + 1
+    r = r + 1
+
+main():
+  var is_ar = true
+  var snap_path = ""
+  var count = 3
+  var progress = 72
+
+  n = cli_argc()
+  var ai = 1
+  while ai < n:
+    a = cli_arg(ai)
+    if a == "--lang" and ai + 1 < n:
+      ai = ai + 1
+      is_ar = (cli_arg(ai) == "ar")
+    else if a == "--snapshot" and ai + 1 < n:
+      ai = ai + 1
+      snap_path = cli_arg(ai)
+    ai = ai + 1
+
+  w = 880
+  h = 540
+  title = if is_ar: "حزمة واجهات قدس — Quds UI" else: "Quds UI Showcase — Pure Quds Native"
+  if not ui.init_window(title, w, h):
+    print "Failed to initialize Quds UI window"
+    return
+
+  plat = ui.platform_name()
+  font = ui.font_name()
+  qaf = utf8_chr(1602)
+  sample_ar = "تطبيق رسومي خالص بلغة قدس بدون سطر C واحد في المشروع"
+
+  var frames = 0
+  while ui.is_running():
+    ui.poll_events()
+    mx = ui.mouse_x()
+    my = ui.mouse_y()
+    clicked = ui.mouse_clicked()
+
+    ui.clear(ui.COL_BG)
+
+    # Top title bar
+    ui.rect(0, 0, w, 52, ui.COL_TITLEBAR)
+    ui.rect(0, 51, w, 1, ui.COL_BORDER)
+
+    if is_ar:
+      draw_scaled_logo(w - 44, 14, 3, LOGO_SPRITE, LOGO_PALETTE)
+      ui.draw_text_right(w - 58, 12, "حزمة واجهات قدس — Quds UI", ui.COL_TEXT, 1, true)
+      ui.draw_text_right(w - 58, 30, "تطبيق بدون أي كود C — توريث تلقائي من quds.toml", ui.COL_TEXT_MUTED, 0, false)
+    else:
+      draw_scaled_logo(18, 14, 3, LOGO_SPRITE, LOGO_PALETTE)
+      ui.text_bold(54, 12, "Quds UI Package Showcase", ui.COL_TEXT, 1)
+      ui.text(54, 30, "Zero C files in app — native targets inherited from packages/quds_ui", ui.COL_TEXT_MUTED, 0)
+
+    # Language toggle button
+    lang_bx = if is_ar: 16 else: w - 126
+    lang_lbl = if is_ar: "English" else: "العربية"
+    if ui.button(lang_bx, 11, 110, 30, lang_lbl, false, mx, my, clicked):
+      is_ar = not is_ar
+
+    # Card 1: Compiler & Runtime Features
+    c1_title = if is_ar: "مزايا المترجم واللغة الجديدة" else: "New Compiler & Language Features"
+    ui.card(24, 72, 404, 210, c1_title, is_ar)
+    if is_ar:
+      ui.draw_text_right(410, 122, "شرائح بدون Heap: Slice<u8> طولها {LOGO_SPRITE.asSlice().length} بايت", ui.COL_ACCENT, 1, false)
+      ui.draw_text_right(410, 150, "قص UTF-8 آمن: {sample_ar.charSlice(0, 26)}...", ui.COL_TEXT, 1, false)
+      ui.draw_text_right(410, 178, "حرف يونيكود مباشر utf8_chr(1602): {qaf}", ui.COL_OK, 1, false)
+      ui.draw_text_right(410, 206, "تعبير if بدون تسريب: 0 بايت تسريب مؤقت", ui.COL_TEXT_SUB, 1, false)
+      ui.draw_text_right(410, 236, "المنصة: {plat}", ui.COL_TEXT_MUTED, 0, false)
+      ui.draw_text_right(410, 254, "الخط المستضيف: {font}", ui.COL_TEXT_MUTED, 0, false)
+    else:
+      ui.text(40, 122, "Zero-alloc Slice<u8>: {LOGO_SPRITE.asSlice().length} bytes (.rodata)", ui.COL_ACCENT, 1)
+      ui.text(40, 150, "UTF-8 charSlice(): {sample_ar.charSlice(0, 24)}...", ui.COL_TEXT, 1)
+      ui.text(40, 178, "Unicode utf8_chr(1602): {qaf}", ui.COL_OK, 1)
+      ui.text(40, 206, "EXPR_IF temp drops: 0 leaked bytes", ui.COL_TEXT_SUB, 1)
+      ui.text(40, 236, "Platform: {plat}", ui.COL_TEXT_MUTED, 0)
+      ui.text(40, 254, "Host Font: {font}", ui.COL_TEXT_MUTED, 0)
+
+    # Card 2: Interactive Controls
+    c2_title = if is_ar: "عناصر تفاعلية جاهزة من quds_ui" else: "Interactive Controls from quds_ui"
+    ui.card(452, 72, 404, 210, c2_title, is_ar)
+    if is_ar:
+      ui.draw_text_right(838, 124, "نسبة الإنجاز: {progress}%", ui.COL_TEXT, 1, true)
+    else:
+      ui.text_bold(468, 124, "Build Progress: {progress}%", ui.COL_TEXT, 1)
+    ui.progress_bar(468, 152, 370, 14, progress, ui.COL_ACCENT)
+
+    btn_inc_lbl = if is_ar: "زيادة +10%" else: "Increase +10%"
+    btn_dec_lbl = if is_ar: "تقليل -10%" else: "Decrease -10%"
+    if ui.button(468, 186, 176, 36, btn_inc_lbl, true, mx, my, clicked):
+      progress = progress + 10
+      if progress > 100: progress = 100
+      count = count + 1
+    if ui.button(662, 186, 176, 36, btn_dec_lbl, false, mx, my, clicked):
+      progress = progress - 10
+      if progress < 0: progress = 0
+      count = count + 1
+
+    cnt_msg = if is_ar: "عدد التفاعلات: {count}" else: "Interactions: {count}"
+    if is_ar:
+      ui.draw_text_right(838, 240, cnt_msg, ui.COL_TEXT_SUB, 1, false)
+    else:
+      ui.text(468, 240, cnt_msg, ui.COL_TEXT_SUB, 1)
+
+    # Bottom Card: Cross-Target Build Summary
+    c3_title = if is_ar: "بناء متعدد المنصات بأمر واحد من quds.toml" else: "One-Command Cross-Target Builds via quds.toml"
+    ui.card(24, 304, 832, 212, c3_title, is_ar)
+
+    # Left badge preview
+    ui.rrect(44, 356, 112, 112, 12, ui.COL_ELEVATED)
+    ui.rrect_outline(44, 356, 112, 112, 12, ui.COL_BORDER_LIGHT)
+    draw_scaled_logo(68, 380, 8, LOGO_SPRITE, LOGO_PALETTE)
+
+    if is_ar:
+      ui.draw_text_right(838, 362, "بناء لينكس:", ui.COL_OK, 1, true)
+      ui.rrect(210, 355, 520, 26, 6, ui.COL_INPUT)
+      ui.text(224, 362, "quds build --release", ui.COL_OK, 1)
+
+      ui.draw_text_right(838, 396, "بناء ويندوز:", ui.COL_ACCENT, 1, true)
+      ui.rrect(210, 389, 520, 26, 6, ui.COL_INPUT)
+      ui.text(224, 396, "quds build --release --target windows-x86_64", ui.COL_ACCENT, 1)
+
+      ui.draw_text_right(838, 432, "حزمة الواجهات تورّث تلقائياً مكتبات Linux أو Windows من quds.toml", ui.COL_TEXT_SUB, 1, false)
+      ui.draw_text_right(838, 460, "مع تفعيل Tree Shaking واستهلاك ذاكرة فائق الانخفاض بدون أي Heap للشرائح.", ui.COL_TEXT_MUTED, 0, false)
+    else:
+      ui.text_bold(180, 362, "Linux build:   quds build --release", ui.COL_OK, 1)
+      ui.text_bold(180, 392, "Windows build: quds build --release --target windows-x86_64", ui.COL_ACCENT, 1)
+      ui.text(180, 426, "packages/quds_ui auto-propagates X11/FreeType (Linux) & Win32/GDI (Windows)", ui.COL_TEXT_SUB, 1)
+      ui.text(180, 456, "Zero C code in this app — full native speed, host fonts, Arabic RTL & Tree Shaking.", ui.COL_TEXT_MUTED, 0)
+
+    ui.present()
+    frames = frames + 1
+
+    if snap_path.byteLength > 0 and frames >= 3:
+      ui.save_bmp(snap_path)
+      break
+
+    ui.sleep_ms(16)
+
+  ui.shutdown()
