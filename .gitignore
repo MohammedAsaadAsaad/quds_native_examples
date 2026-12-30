@@ -1,0 +1,16 @@
+.quds_cache/
+build/
+*.o
+*.a
+*.so
+*.dll
+*.exe
+*.elf
+*.iso
+*.img
+*.bmp
+*.log
+quds_scan
+quds_httpd
+quds_studio
+quds_taskmgr
