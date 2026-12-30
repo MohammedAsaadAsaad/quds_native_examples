@@ -1,0 +1,405 @@
+# Quds File Explorer — Cross-Platform Native Surface & Filesystem Bridge
+
+extern "C" header "fe_platform.h":
+  fe_init(title: String, width: int, height: int) -> bool
+  fe_shutdown() -> void
+  fe_is_running() -> bool
+  fe_poll_events() -> void
+  fe_present() -> void
+  fe_sleep_ms(ms: int) -> void
+  fe_mark_first_frame() -> void
+  fe_save_bmp(path: String) -> bool
+
+  fe_width() -> int
+  fe_height() -> int
+  fe_mouse_x() -> int
+  fe_mouse_y() -> int
+  fe_mouse_down() -> bool
+  fe_mouse_clicked() -> bool
+  fe_mouse_double_clicked() -> bool
+  fe_mouse_right_clicked() -> bool
+  fe_wheel_delta() -> int
+  fe_poll_key() -> int
+  fe_has_input_event() -> bool
+  fe_platform_name() -> String
+  fe_path_sep() -> String
+
+  fe_clear(rgb: int) -> void
+  fe_px(x: int, y: int, rgb: int) -> void
+  fe_rect(x: int, y: int, w: int, h: int, rgb: int) -> void
+  fe_rect_a(x: int, y: int, w: int, h: int, rgb: int, alpha: int) -> void
+  fe_rect_outline(x: int, y: int, w: int, h: int, rgb: int) -> void
+  fe_rrect(x: int, y: int, w: int, h: int, r: int, rgb: int) -> void
+  fe_rrect_a(x: int, y: int, w: int, h: int, r: int, rgb: int, alpha: int) -> void
+  fe_rrect_outline(x: int, y: int, w: int, h: int, r: int, rgb: int) -> void
+  fe_line(x0: int, y0: int, x1: int, y1: int, rgb: int, thickness: int) -> void
+  fe_circle_a(cx: int, cy: int, r: int, rgb: int, alpha: int) -> void
+  fe_clip_set(x: int, y: int, w: int, h: int) -> void
+  fe_clip_reset() -> void
+
+  fe_text(x: int, y: int, text: String, rgb: int, scale: int) -> void
+  fe_text_bold(x: int, y: int, text: String, rgb: int, scale: int) -> void
+  fe_text_width(text: String, scale: int) -> int
+
+  fe_home_dir() -> String
+  fe_default_dir() -> String
+
+  fe_refresh_quick_access() -> void
+  fe_qa_count() -> int
+  fe_qa_name(i: int) -> String
+  fe_qa_path(i: int) -> String
+  fe_qa_kind(i: int) -> int
+
+  fe_refresh_drives() -> void
+  fe_drive_count() -> int
+  fe_drive_name(i: int) -> String
+  fe_drive_path(i: int) -> String
+  fe_drive_fs(i: int) -> String
+  fe_drive_total_mb(i: int) -> int
+  fe_drive_free_mb(i: int) -> int
+  fe_drive_kind(i: int) -> int
+
+  fe_list_dir(path: String, show_hidden: bool) -> bool
+  fe_entry_count() -> int
+  fe_entry_name(i: int) -> String
+  fe_entry_path(i: int) -> String
+  fe_entry_ext(i: int) -> String
+  fe_entry_is_dir(i: int) -> bool
+  fe_entry_is_hidden(i: int) -> bool
+  fe_entry_size(i: int) -> int
+  fe_entry_mtime_sec(i: int) -> int
+  fe_entry_mtime_str(i: int) -> String
+  fe_entry_perms_str(i: int) -> String
+
+  fe_parent_path(path: String) -> String
+  fe_join_path(dir: String, name: String) -> String
+  fe_path_exists(path: String) -> bool
+  fe_path_is_dir(path: String) -> bool
+  fe_mkdir(path: String) -> bool
+  fe_rename_item(old_path: String, new_path: String) -> bool
+  fe_delete_item(path: String) -> bool
+  fe_copy_item(src_path: String, dst_path: String) -> bool
+  fe_move_item(src_path: String, dst_path: String) -> bool
+  fe_open_item(path: String) -> bool
+
+  fe_read_preview(path: String, max_bytes: int) -> String
+  fe_dir_child_count(path: String) -> int
+
+  fe_refresh_self_metrics() -> void
+  fe_self_pid() -> int
+  fe_self_rss_kb() -> int
+  fe_self_hwm_kb() -> int
+  fe_self_cpu_tenths() -> int
+  fe_startup_ms() -> int
+  fe_app_uptime_ms() -> int
+
+# =========================================================================
+# Value Types
+# =========================================================================
+
+pub value class FileEntry:
+  name: String
+  path: String
+  ext: String
+  is_dir: bool
+  is_hidden: bool
+  size: int
+  mtime_sec: int
+  mtime_str: String
+  perms_str: String
+
+pub value class DriveInfo:
+  name: String
+  path: String
+  fs: String
+  total_mb: int
+  free_mb: int
+  kind: int
+
+pub value class QuickPin:
+  name: String
+  path: String
+  kind: int
+
+pub value class ExplorerTab:
+  title: String
+  path: String
+  view_mode: int   # 0=Details, 1=Large Icons, 2=This PC
+  scroll_pos: int
+
+# =========================================================================
+# Safe Wrappers
+# =========================================================================
+
+pub init(title: String, width: int, height: int) -> bool:
+  unsafe:
+    return fe_init(title, width, height)
+
+pub shutdown() -> void:
+  unsafe:
+    fe_shutdown()
+
+pub is_running() -> bool:
+  unsafe:
+    return fe_is_running()
+
+pub poll_events() -> void:
+  unsafe:
+    fe_poll_events()
+
+pub present() -> void:
+  unsafe:
+    fe_present()
+
+pub sleep_ms(ms: int) -> void:
+  unsafe:
+    fe_sleep_ms(ms)
+
+pub mark_first_frame() -> void:
+  unsafe:
+    fe_mark_first_frame()
+
+pub save_bmp(path: String) -> bool:
+  unsafe:
+    return fe_save_bmp(path)
+
+pub width() -> int:
+  unsafe:
+    return fe_width()
+
+pub height() -> int:
+  unsafe:
+    return fe_height()
+
+pub mouse_x() -> int:
+  unsafe:
+    return fe_mouse_x()
+
+pub mouse_y() -> int:
+  unsafe:
+    return fe_mouse_y()
+
+pub mouse_clicked() -> bool:
+  unsafe:
+    return fe_mouse_clicked()
+
+pub mouse_double_clicked() -> bool:
+  unsafe:
+    return fe_mouse_double_clicked()
+
+pub mouse_right_clicked() -> bool:
+  unsafe:
+    return fe_mouse_right_clicked()
+
+pub wheel_delta() -> int:
+  unsafe:
+    return fe_wheel_delta()
+
+pub poll_key() -> int:
+  unsafe:
+    return fe_poll_key()
+
+pub has_input_event() -> bool:
+  unsafe:
+    return fe_has_input_event()
+
+pub platform_name() -> String:
+  unsafe:
+    return fe_platform_name()
+
+pub path_sep() -> String:
+  unsafe:
+    return fe_path_sep()
+
+# Drawing
+pub clear(rgb: int) -> void:
+  unsafe:
+    fe_clear(rgb)
+
+pub rect(x: int, y: int, w: int, h: int, rgb: int) -> void:
+  unsafe:
+    fe_rect(x, y, w, h, rgb)
+
+pub rect_a(x: int, y: int, w: int, h: int, rgb: int, alpha: int) -> void:
+  unsafe:
+    fe_rect_a(x, y, w, h, rgb, alpha)
+
+pub rect_outline(x: int, y: int, w: int, h: int, rgb: int) -> void:
+  unsafe:
+    fe_rect_outline(x, y, w, h, rgb)
+
+pub rrect(x: int, y: int, w: int, h: int, r: int, rgb: int) -> void:
+  unsafe:
+    fe_rrect(x, y, w, h, r, rgb)
+
+pub rrect_a(x: int, y: int, w: int, h: int, r: int, rgb: int, alpha: int) -> void:
+  unsafe:
+    fe_rrect_a(x, y, w, h, r, rgb, alpha)
+
+pub rrect_outline(x: int, y: int, w: int, h: int, r: int, rgb: int) -> void:
+  unsafe:
+    fe_rrect_outline(x, y, w, h, r, rgb)
+
+pub line(x0: int, y0: int, x1: int, y1: int, rgb: int, thickness: int) -> void:
+  unsafe:
+    fe_line(x0, y0, x1, y1, rgb, thickness)
+
+pub circle_a(cx: int, cy: int, r: int, rgb: int, alpha: int) -> void:
+  unsafe:
+    fe_circle_a(cx, cy, r, rgb, alpha)
+
+pub clip_set(x: int, y: int, w: int, h: int) -> void:
+  unsafe:
+    fe_clip_set(x, y, w, h)
+
+pub clip_reset() -> void:
+  unsafe:
+    fe_clip_reset()
+
+pub text(x: int, y: int, s: String, rgb: int, scale: int) -> void:
+  unsafe:
+    fe_text(x, y, s, rgb, scale)
+
+pub text_bold(x: int, y: int, s: String, rgb: int, scale: int) -> void:
+  unsafe:
+    fe_text_bold(x, y, s, rgb, scale)
+
+pub text_width(s: String, scale: int) -> int:
+  unsafe:
+    return fe_text_width(s, scale)
+
+# Filesystem & OS Paths
+pub home_dir() -> String:
+  unsafe:
+    return fe_home_dir()
+
+pub default_dir() -> String:
+  unsafe:
+    return fe_default_dir()
+
+pub parent_path(path: String) -> String:
+  unsafe:
+    return fe_parent_path(path)
+
+pub join_path(dir: String, name: String) -> String:
+  unsafe:
+    return fe_join_path(dir, name)
+
+pub path_exists(path: String) -> bool:
+  unsafe:
+    return fe_path_exists(path)
+
+pub path_is_dir(path: String) -> bool:
+  unsafe:
+    return fe_path_is_dir(path)
+
+pub mkdir(path: String) -> bool:
+  unsafe:
+    return fe_mkdir(path)
+
+pub rename_item(old_path: String, new_path: String) -> bool:
+  unsafe:
+    return fe_rename_item(old_path, new_path)
+
+pub delete_item(path: String) -> bool:
+  unsafe:
+    return fe_delete_item(path)
+
+pub copy_item(src_path: String, dst_path: String) -> bool:
+  unsafe:
+    return fe_copy_item(src_path, dst_path)
+
+pub move_item(src_path: String, dst_path: String) -> bool:
+  unsafe:
+    return fe_move_item(src_path, dst_path)
+
+pub open_item(path: String) -> bool:
+  unsafe:
+    return fe_open_item(path)
+
+pub read_preview(path: String, max_bytes: int) -> String:
+  unsafe:
+    return fe_read_preview(path, max_bytes)
+
+pub dir_child_count(path: String) -> int:
+  unsafe:
+    return fe_dir_child_count(path)
+
+pub load_quick_access(mut out: List<QuickPin>) -> void:
+  out.clear()
+  unsafe:
+    fe_refresh_quick_access()
+    n = fe_qa_count()
+    var i = 0
+    while i < n:
+      out.add(QuickPin(fe_qa_name(i), fe_qa_path(i), fe_qa_kind(i)))
+      i = i + 1
+
+pub load_drives(mut out: List<DriveInfo>) -> void:
+  out.clear()
+  unsafe:
+    fe_refresh_drives()
+    n = fe_drive_count()
+    var i = 0
+    while i < n:
+      out.add(DriveInfo(
+        fe_drive_name(i),
+        fe_drive_path(i),
+        fe_drive_fs(i),
+        fe_drive_total_mb(i),
+        fe_drive_free_mb(i),
+        fe_drive_kind(i)
+      ))
+      i = i + 1
+
+pub load_dir(path: String, show_hidden: bool, mut out: List<FileEntry>) -> bool:
+  out.clear()
+  unsafe:
+    ok = fe_list_dir(path, show_hidden)
+    if not ok:
+      return false
+    n = fe_entry_count()
+    var i = 0
+    while i < n:
+      out.add(FileEntry(
+        fe_entry_name(i),
+        fe_entry_path(i),
+        fe_entry_ext(i),
+        fe_entry_is_dir(i),
+        fe_entry_is_hidden(i),
+        fe_entry_size(i),
+        fe_entry_mtime_sec(i),
+        fe_entry_mtime_str(i),
+        fe_entry_perms_str(i)
+      ))
+      i = i + 1
+    return true
+
+# Self telemetry
+pub refresh_self_metrics() -> void:
+  unsafe:
+    fe_refresh_self_metrics()
+
+pub self_pid() -> int:
+  unsafe:
+    return fe_self_pid()
+
+pub self_rss_kb() -> int:
+  unsafe:
+    return fe_self_rss_kb()
+
+pub self_hwm_kb() -> int:
+  unsafe:
+    return fe_self_hwm_kb()
+
+pub self_cpu_tenths() -> int:
+  unsafe:
+    return fe_self_cpu_tenths()
+
+pub startup_ms() -> int:
+  unsafe:
+    return fe_startup_ms()
+
+pub app_uptime_ms() -> int:
+  unsafe:
+    return fe_app_uptime_ms()

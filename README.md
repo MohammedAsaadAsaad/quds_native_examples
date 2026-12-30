@@ -18,6 +18,7 @@
 ### 🎨 تطبيقات سطح المكتب (`desktop/`)
 | التطبيق | الوصف | الحجم التنفيذي |
 |---|---|---|
+| [`desktop/file_explorer`](desktop/file_explorer) | **مستعرض الملفات (Quds File Explorer)** — مستعرض ملفات كامل بواجهة متعددة التبويبات، مسار تفاعلي (`Breadcrumb`)، بحث فوري، 3 طرق عرض (`Details` / `Large Icons` / `This PC`)، لوحة معاينة نصية و `Hex` حية، وعمليات ملفات حقيقية على Windows و Linux | **242 KB** (Linux) / **370 KB** (Win64) |
 | [`desktop/gui_studio`](desktop/gui_studio) | **Quds Studio GUI** — تطبيق رسومي متعدد المنصات يعمل مباشرة على X11 و Win32 GDI و Cocoa بدون أي SDK خارجي | **55 KB** (Linux) / **138 KB** (Win64) |
 
 ### 🌐 الشبكات والخوادم (`network/`)

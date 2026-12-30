@@ -1,0 +1,384 @@
+# Quds File Explorer — Windows 11 Fluent Dark UI, Vector Icons & Formatters (Pure Quds)
+
+use sys as sys
+
+# =========================================================================
+# Windows 11 File Explorer Fluent Dark Palette
+# =========================================================================
+pub const COL_BG           = 0x19191B
+pub const COL_TABBAR       = 0x141416
+pub const COL_TOOLBAR      = 0x202023
+pub const COL_NAVBAR       = 0x1D1D20
+pub const COL_SIDEBAR      = 0x1C1C1F
+pub const COL_SURFACE      = 0x19191B
+pub const COL_PREVIEW      = 0x1E1E21
+pub const COL_ELEVATED     = 0x28282D
+pub const COL_INPUT        = 0x25252A
+pub const COL_HOVER        = 0x2E2E35
+pub const COL_SELECT       = 0x1E3A54
+pub const COL_SELECT_BDR   = 0x3A6E9C
+pub const COL_BORDER       = 0x2F2F36
+pub const COL_BORDER_LIGHT = 0x42424C
+
+pub const COL_TEXT         = 0xF3F3F6
+pub const COL_TEXT_SUB     = 0xB5B5C0
+pub const COL_TEXT_MUTED   = 0x7D7D8A
+
+pub const COL_ACCENT       = 0x60CDFF
+pub const COL_ACCENT_DARK  = 0x164E70
+pub const COL_FOLDER       = 0xF2C94C
+pub const COL_FOLDER_BACK  = 0xC99A22
+pub const COL_FOLDER_SHINE = 0xFFE082
+pub const COL_CODE         = 0x60CDFF
+pub const COL_DOC          = 0x8AB4F8
+pub const COL_IMG          = 0x47D16C
+pub const COL_BIN          = 0xB47CFF
+pub const COL_ARCHIVE      = 0xF5A623
+pub const COL_DANGER       = 0xE8535B
+pub const COL_DANGER_BG    = 0x4A2226
+pub const COL_OK           = 0x47D16C
+
+# =========================================================================
+# Hit Testing & Text Utilities
+# =========================================================================
+
+pub hit(mx: int, my: int, x: int, y: int, w: int, h: int) -> bool:
+  return mx >= x and mx < (x + w) and my >= y and my < (y + h)
+
+pub fmt_tenths(tenths: int) -> String:
+  whole = tenths / 10
+  frac = tenths % 10
+  return "{whole}.{frac}"
+
+pub fmt_size(bytes: int) -> String:
+  if bytes < 0:
+    return ""
+  if bytes < 1024:
+    return "{bytes} B"
+  kb10 = (bytes * 10) / 1024
+  if kb10 < 10240:
+    return "{kb10 / 10}.{kb10 % 10} KB"
+  mb10 = (bytes * 10) / (1024 * 1024)
+  if mb10 < 10240:
+    return "{mb10 / 10}.{mb10 % 10} MB"
+  gb10 = (bytes * 10) / (1024 * 1024 * 1024)
+  return "{gb10 / 10}.{gb10 % 10} GB"
+
+pub fmt_mb(mb: int) -> String:
+  if mb < 1024:
+    return "{mb} MB"
+  gb10 = (mb * 10) / 1024
+  if gb10 < 10240:
+    return "{gb10 / 10}.{gb10 % 10} GB"
+  tb10 = (mb * 10) / (1024 * 1024)
+  return "{tb10 / 10}.{tb10 % 10} TB"
+
+pub fmt_kb_mb(kb: int) -> String:
+  if kb < 1024:
+    return "{kb} KB"
+  mb10 = (kb * 10) / 1024
+  return "{mb10 / 10}.{mb10 % 10} MB"
+
+pub file_type_label(is_dir: bool, ext: String) -> String:
+  if is_dir:
+    return "File folder"
+  if ext == "quds":
+    return "Quds Source"
+  if ext == "c":
+    return "C Source"
+  if ext == "h" or ext == "hpp":
+    return "C/C++ Header"
+  if ext == "cpp" or ext == "cc":
+    return "C++ Source"
+  if ext == "rs":
+    return "Rust Source"
+  if ext == "py":
+    return "Python Script"
+  if ext == "sh":
+    return "Shell Script"
+  if ext == "md":
+    return "Markdown Doc"
+  if ext == "txt" or ext == "log":
+    return "Text Document"
+  if ext == "toml" or ext == "yaml" or ext == "yml" or ext == "ini":
+    return "Config File"
+  if ext == "json":
+    return "JSON File"
+  if ext == "png" or ext == "jpg" or ext == "jpeg" or ext == "bmp" or ext == "svg":
+    return "Image File"
+  if ext == "exe" or ext == "dll" or ext == "elf" or ext == "bin" or ext == "so":
+    return "Application"
+  if ext == "zip" or ext == "tar" or ext == "gz" or ext == "xz" or ext == "img":
+    return "Archive / Image"
+  if ext == "pdf":
+    return "PDF Document"
+  if ext == "html" or ext == "css" or ext == "js":
+    return "Web File"
+  if ext.byteLength == 0:
+    return "File"
+  return "{ext.toUpper()} File"
+
+pub ext_color(ext: String) -> int:
+  if ext == "quds" or ext == "c" or ext == "h" or ext == "cpp" or ext == "rs" or ext == "py" or ext == "sh":
+    return COL_CODE
+  if ext == "png" or ext == "jpg" or ext == "jpeg" or ext == "bmp" or ext == "svg":
+    return COL_IMG
+  if ext == "exe" or ext == "elf" or ext == "bin" or ext == "dll" or ext == "so":
+    return COL_BIN
+  if ext == "zip" or ext == "tar" or ext == "gz" or ext == "img":
+    return COL_ARCHIVE
+  if ext == "toml" or ext == "json" or ext == "yaml" or ext == "yml":
+    return COL_FOLDER
+  return COL_DOC
+
+pub truncate_text(s: String, max_px: int, scale: int) -> String:
+  if sys.text_width(s, scale) <= max_px:
+    return s
+  n = s.byteLength
+  if n <= 4:
+    return s
+  var cut = n - 1
+  while cut > 1:
+    cand = s.slice(0, cut) + "..."
+    if sys.text_width(cand, scale) <= max_px:
+      return cand
+    cut = cut - 1
+  return "..."
+
+pub basename_of(path: String) -> String:
+  n = path.byteLength
+  if n == 0:
+    return "This PC"
+  # Trim trailing slash/backslash except root
+  var end = n
+  while end > 1:
+    b = path.byteAt(end - 1)
+    if b == 47 or b == 92:
+      if end == 3 and path.byteAt(1) == 58:
+        break
+      end = end - 1
+    else:
+      break
+  if end == 1 and path.byteAt(0) == 47:
+    return "Root (/)"
+  if end <= 3 and path.byteAt(1) == 58:
+    return "Local Disk ({path.slice(0, 2)})"
+  var i = end - 1
+  while i >= 0:
+    b = path.byteAt(i)
+    if b == 47 or b == 92:
+      return path.slice(i + 1, end)
+    i = i - 1
+  return path.slice(0, end)
+
+# =========================================================================
+# Authentic Windows 11 File & Folder Vector Icons
+# =========================================================================
+
+pub draw_folder_small(x: int, y: int) -> void:
+  # Top folder tab
+  sys.rrect(x + 1, y + 2, 7, 4, 1, COL_FOLDER_BACK)
+  # Back sheet
+  sys.rrect(x + 1, y + 4, 16, 11, 2, COL_FOLDER_BACK)
+  # Front flap (golden yellow)
+  sys.rrect(x + 1, y + 6, 16, 10, 2, COL_FOLDER)
+  # Top highlight line
+  sys.rect(x + 2, y + 6, 14, 1, COL_FOLDER_SHINE)
+
+pub draw_folder_large(x: int, y: int) -> void:
+  # 48x40 authentic Windows 11 Fluent folder
+  sys.rrect(x + 2, y + 5, 18, 8, 3, COL_FOLDER_BACK)
+  sys.rrect(x + 2, y + 10, 44, 30, 4, COL_FOLDER_BACK)
+  # Subtle paper peek inside folder
+  sys.rrect(x + 6, y + 12, 36, 6, 1, 0xFFF5D6)
+  # Front rounded golden flap
+  sys.rrect(x + 2, y + 16, 44, 26, 4, COL_FOLDER)
+  sys.rect(x + 5, y + 16, 38, 2, COL_FOLDER_SHINE)
+  sys.rect(x + 5, y + 39, 38, 2, 0xD4A22A)
+
+pub draw_file_small(x: int, y: int, ext: String) -> void:
+  col = ext_color(ext)
+  sys.rrect(x + 2, y + 1, 13, 16, 2, 0x2B2B33)
+  sys.rrect_outline(x + 2, y + 1, 13, 16, 2, col)
+  # Corner fold
+  sys.rect(x + 11, y + 1, 4, 4, COL_BG)
+  sys.rect(x + 10, y + 2, 4, 4, col)
+  # Content lines
+  sys.rect(x + 5, y + 8, 7, 1, col)
+  sys.rect(x + 5, y + 11, 7, 1, COL_TEXT_SUB)
+  sys.rect(x + 5, y + 14, 5, 1, COL_TEXT_MUTED)
+
+pub draw_file_large(x: int, y: int, ext: String) -> void:
+  col = ext_color(ext)
+  sys.rrect(x + 6, y + 3, 36, 42, 4, 0x26262E)
+  sys.rrect_outline(x + 6, y + 3, 36, 42, 4, col)
+  # Clean top-right accent fold inside border
+  sys.rrect(x + 31, y + 5, 9, 9, 2, col)
+  # Extension badge pill
+  var tag = ext.toUpper()
+  if tag.byteLength == 0:
+    tag = "FILE"
+  if tag.byteLength > 4:
+    tag = tag.slice(0, 4)
+  sys.rrect(x + 10, y + 24, 28, 15, 3, col)
+  tw = sys.text_width(tag, 0)
+  sys.text_bold(x + 10 + (28 - tw) / 2, y + 26, tag, 0x121418, 0)
+  # Top decorative lines
+  sys.rect(x + 11, y + 12, 16, 2, COL_TEXT_SUB)
+  sys.rect(x + 11, y + 17, 22, 2, COL_TEXT_MUTED)
+
+pub draw_drive_icon(x: int, y: int, large: bool, accent: int) -> void:
+  if not large:
+    sys.rrect(x + 1, y + 4, 16, 10, 2, 0x353740)
+    sys.rrect_outline(x + 1, y + 4, 16, 10, 2, 0x7A8290)
+    sys.rect(x + 3, y + 10, 12, 2, 0x22242A)
+    sys.rect(x + 13, y + 10, 2, 2, accent)
+    return
+  # 44x32 drive icon for This PC cards
+  sys.rrect(x + 2, y + 7, 40, 24, 4, 0x333640)
+  sys.rrect_outline(x + 2, y + 7, 40, 24, 4, 0x8A92A0)
+  sys.rrect(x + 5, y + 10, 34, 10, 2, 0x454A58)
+  sys.rect(x + 6, y + 24, 22, 3, 0x1D1F25)
+  sys.circle_a(x + 34, y + 25, 2, accent, 255)
+
+pub draw_app_icon(x: int, y: int) -> void:
+  # Windows 11 File Explorer signature taskbar/tab icon
+  sys.rrect(x + 1, y + 2, 8, 4, 1, COL_FOLDER_BACK)
+  sys.rrect(x + 1, y + 4, 18, 13, 2, COL_FOLDER)
+  sys.rect(x + 3, y + 4, 14, 2, COL_FOLDER_SHINE)
+  # Blue bottom stand bar (Windows 11 File Explorer hallmark)
+  sys.rrect(x + 4, y + 15, 12, 4, 1, COL_ACCENT)
+
+# =========================================================================
+# Navigation & Toolbar Icons
+# =========================================================================
+
+pub draw_arrow_left(x: int, y: int, col: int) -> void:
+  sys.line(x + 12, y + 7, x + 3, y + 7, col, 2)
+  sys.line(x + 3, y + 7, x + 7, y + 3, col, 2)
+  sys.line(x + 3, y + 7, x + 7, y + 11, col, 2)
+
+pub draw_arrow_right(x: int, y: int, col: int) -> void:
+  sys.line(x + 2, y + 7, x + 11, y + 7, col, 2)
+  sys.line(x + 11, y + 7, x + 7, y + 3, col, 2)
+  sys.line(x + 11, y + 7, x + 7, y + 11, col, 2)
+
+pub draw_arrow_up(x: int, y: int, col: int) -> void:
+  sys.line(x + 7, y + 12, x + 7, y + 3, col, 2)
+  sys.line(x + 7, y + 3, x + 3, y + 7, col, 2)
+  sys.line(x + 7, y + 3, x + 11, y + 7, col, 2)
+
+pub draw_refresh_icon(x: int, y: int, col: int) -> void:
+  sys.rrect_outline(x + 2, y + 2, 11, 11, 5, col)
+  sys.rect(x + 9, y + 2, 5, 4, COL_NAVBAR)
+  sys.line(x + 10, y + 2, x + 13, y + 5, col, 2)
+  sys.line(x + 10, y + 6, x + 13, y + 5, col, 2)
+
+pub draw_search_icon(x: int, y: int, col: int) -> void:
+  sys.rrect_outline(x + 1, y + 1, 9, 9, 4, col)
+  sys.line(x + 8, y + 8, x + 13, y + 13, col, 2)
+
+pub draw_home_icon(x: int, y: int, col: int) -> void:
+  sys.line(x + 8, y + 2, x + 2, y + 8, col, 2)
+  sys.line(x + 8, y + 2, x + 14, y + 8, col, 2)
+  sys.rrect_outline(x + 4, y + 8, 9, 7, 1, col)
+
+pub draw_pc_icon(x: int, y: int, col: int) -> void:
+  sys.rrect_outline(x + 1, y + 2, 14, 10, 2, col)
+  sys.rect(x + 6, y + 12, 4, 2, col)
+  sys.rect(x + 4, y + 14, 8, 2, col)
+
+pub draw_qa_icon(kind: int, x: int, y: int) -> void:
+  if kind == 0:
+    draw_home_icon(x, y, COL_ACCENT)
+  else if kind == 1:
+    draw_pc_icon(x, y, 0x60CDFF)
+  else if kind == 2:
+    draw_file_small(x, y, "md")
+  else if kind == 3:
+    # Downloads arrow
+    sys.line(x + 8, y + 2, x + 8, y + 11, COL_IMG, 2)
+    sys.line(x + 8, y + 11, x + 4, y + 7, COL_IMG, 2)
+    sys.line(x + 8, y + 11, x + 12, y + 7, COL_IMG, 2)
+    sys.rect(x + 3, y + 14, 11, 2, COL_IMG)
+  else if kind == 4:
+    sys.rrect_outline(x + 2, y + 3, 13, 11, 2, COL_IMG)
+    sys.circle_a(x + 6, y + 7, 2, COL_FOLDER, 255)
+    sys.line(x + 4, y + 12, x + 9, y + 8, COL_IMG, 1)
+    sys.line(x + 9, y + 8, x + 13, y + 12, COL_IMG, 1)
+  else:
+    draw_folder_small(x, y)
+
+# =========================================================================
+# Controls: Toolbar Button, Modal Button, Scrollbar
+# =========================================================================
+
+pub draw_cmd_btn(x: int, y: int, w: int, h: int, label: String, mx: int, my: int, enabled: bool, active: bool, danger: bool) -> bool:
+  hovered = enabled and hit(mx, my, x, y, w, h)
+  var bg = COL_TOOLBAR
+  var bdr = COL_TOOLBAR
+  var fg = COL_TEXT
+
+  if not enabled:
+    fg = COL_TEXT_MUTED
+  else if danger and hovered:
+    bg = COL_DANGER_BG
+    bdr = COL_DANGER
+    fg = 0xFFD9DC
+  else if active:
+    bg = COL_SELECT
+    bdr = COL_SELECT_BDR
+    fg = COL_ACCENT
+  else if hovered:
+    bg = COL_HOVER
+    bdr = COL_BORDER_LIGHT
+
+  if bg != COL_TOOLBAR or bdr != COL_TOOLBAR:
+    sys.rrect(x, y, w, h, 5, bg)
+    sys.rrect_outline(x, y, w, h, 5, bdr)
+
+  tw = sys.text_width(label, 1)
+  sys.text(x + (w - tw) / 2, y + (h - 15) / 2, label, fg, 1)
+  return hovered
+
+pub draw_button(x: int, y: int, w: int, h: int, label: String, mx: int, my: int, accent: bool, danger: bool) -> bool:
+  hovered = hit(mx, my, x, y, w, h)
+  var bg = COL_ELEVATED
+  var bdr = COL_BORDER_LIGHT
+  var fg = COL_TEXT
+
+  if accent:
+    bg = if hovered: 0x75D6FF else: COL_ACCENT
+    bdr = bg
+    fg = 0x101820
+  else if danger:
+    bg = if hovered: 0x6A262D else: COL_DANGER_BG
+    bdr = if hovered: COL_DANGER else: 0x80373F
+    fg = 0xFFD9DC
+  else if hovered:
+    bg = 0x35353E
+    bdr = COL_ACCENT
+
+  sys.rrect(x, y, w, h, 5, bg)
+  sys.rrect_outline(x, y, w, h, 5, bdr)
+  tw = sys.text_width(label, 1)
+  if accent:
+    sys.text_bold(x + (w - tw) / 2, y + (h - 15) / 2, label, fg, 1)
+  else:
+    sys.text(x + (w - tw) / 2, y + (h - 15) / 2, label, fg, 1)
+  return hovered
+
+pub draw_scrollbar(x: int, y: int, h: int, scroll_pos: int, visible_rows: int, total_rows: int) -> void:
+  if total_rows <= visible_rows or total_rows <= 0:
+    return
+  sys.rrect(x, y, 6, h, 3, 0x202025)
+  var thumb_h = (h * visible_rows) / total_rows
+  if thumb_h < 28:
+    thumb_h = 28
+  if thumb_h > h:
+    thumb_h = h
+  max_scroll = total_rows - visible_rows
+  var thumb_y = y
+  if max_scroll > 0:
+    thumb_y = y + ((h - thumb_h) * scroll_pos) / max_scroll
+  sys.rrect(x, thumb_y, 6, thumb_h, 3, 0x565664)
