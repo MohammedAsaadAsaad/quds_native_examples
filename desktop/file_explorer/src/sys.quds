@@ -23,6 +23,7 @@ extern "C" header "fe_platform.h":
   fe_has_input_event() -> bool
   fe_platform_name() -> String
   fe_path_sep() -> String
+  fe_font_name() -> String
 
   fe_clear(rgb: int) -> void
   fe_px(x: int, y: int, rgb: int) -> void
@@ -211,10 +212,18 @@ pub path_sep() -> String:
   unsafe:
     return fe_path_sep()
 
+pub font_name() -> String:
+  unsafe:
+    return fe_font_name()
+
 # Drawing
 pub clear(rgb: int) -> void:
   unsafe:
     fe_clear(rgb)
+
+pub px(x: int, y: int, rgb: int) -> void:
+  unsafe:
+    fe_px(x, y, rgb)
 
 pub rect(x: int, y: int, w: int, h: int, rgb: int) -> void:
   unsafe:

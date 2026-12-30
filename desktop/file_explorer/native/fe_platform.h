@@ -34,6 +34,7 @@ int64_t    fe_poll_key(void);
 bool       fe_has_input_event(void);
 QudsString fe_platform_name(void);
 QudsString fe_path_sep(void);
+QudsString fe_font_name(void);
 
 /* =========================================================================
  * Fast 2D Surface Primitives (RGB32 Software Canvas)

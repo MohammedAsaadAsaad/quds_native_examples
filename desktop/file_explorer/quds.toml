@@ -1,11 +1,12 @@
 [package]
 name = "quds_explorer"
-version = "1.0.0"
+version = "2.0.0"
 entry = "src/main.quds"
 
 [build]
 opt = "release"
-include_dirs = ["native"]
+include_dirs = ["native", "/usr/include/freetype2"]
 c_sources = ["native/fe_platform.c"]
-# Linux X11 link library (on Windows cross-compile with -lgdi32 -luser32 -lshell32 -mwindows)
-links = ["X11"]
+# Linux X11 + host OS TrueType fonts (FreeType + Fontconfig)
+# On Windows cross-compile with: -lgdi32 -luser32 -lshell32 -mwindows (native Win32 GDI host fonts)
+links = ["X11", "freetype", "fontconfig"]

@@ -1,13 +1,10 @@
-# Quds File Explorer — Complete Windows 11-Style File Explorer in Native Quds
-# Cross-platform native desktop app (Win32 API + GDI on Windows, X11 + POSIX on Linux).
-# Features: Multi-tab browsing, Interactive Breadcrumb & Editable Address Bar,
-# Live Search filter, Quick Access & This PC Drives Overview with storage bars,
-# Details & Large Icons Views, Live Text/Hex Preview & Metadata Pane,
-# Real File Operations (New Folder, Cut/Copy/Paste, Rename, Delete, Properties),
-# and live self-telemetry (RAM RSS, Peak HWM, CPU %, Startup ms).
+# Quds File Explorer v2 — Bilingual (Arabic RTL / English LTR) Native Desktop File Explorer
+# Uses host OS TrueType fonts (Fontconfig+FreeType on Linux, Win32 GDI on Windows)
+# and Quds compile-time asset embedding (embed_bytes & embed_text) for icon & i18n assets.
 
 use sys as sys
 use ui as ui
+use i18n as i18n
 use std/env as env
 
 const WIN_W      = 1280
@@ -46,8 +43,7 @@ parse_int_or(s: String, fallback: int) -> int:
     return 0 - acc
   return acc
 
-# Compare two FileEntry records (folders always grouped first, like Windows File Explorer)
-entry_comes_before(a: sys.FileEntry, b: sys.FileEntry, sort_col: int, desc: bool) -> bool:
+entry_comes_before(a: sys.FileEntry, b: sys.FileEntry, sort_col: int, desc: bool, is_ar: bool) -> bool:
   if a.is_dir != b.is_dir:
     return a.is_dir
   var cmp = 0
@@ -61,8 +57,8 @@ entry_comes_before(a: sys.FileEntry, b: sys.FileEntry, sort_col: int, desc: bool
   else if sort_col == 1:
     cmp = a.mtime_sec - b.mtime_sec
   else if sort_col == 2:
-    at = ui.file_type_label(a.is_dir, a.ext).toLower()
-    bt = ui.file_type_label(b.is_dir, b.ext).toLower()
+    at = i18n.file_type_label(is_ar, a.is_dir, a.ext).toLower()
+    bt = i18n.file_type_label(is_ar, b.is_dir, b.ext).toLower()
     if at < bt:
       cmp = -1
     else if at > bt:
@@ -85,6 +81,7 @@ build_view_entries(
   query: String,
   sort_col: int,
   sort_desc: bool,
+  is_ar: bool,
   mut out: List<sys.FileEntry>
 ) -> void:
   out.clear()
@@ -97,46 +94,43 @@ build_view_entries(
     var ok = true
     if has_q:
       nl = e.name.toLower()
-      tl = ui.file_type_label(e.is_dir, e.ext).toLower()
+      tl = i18n.file_type_label(is_ar, e.is_dir, e.ext).toLower()
       ok = nl.contains(q) or tl.contains(q)
     if ok:
       out.add(e)
     i = i + 1
 
-  # Insertion sort (stable and fast for interactive directories)
   var k = 1
   while k < out.length:
     key = out[k]
     var j = k - 1
-    while j >= 0 and entry_comes_before(key, out[j], sort_col, sort_desc):
+    while j >= 0 and entry_comes_before(key, out[j], sort_col, sort_desc, is_ar):
       out[j + 1] = out[j]
       j = j - 1
     out[j + 1] = key
     k = k + 1
 
-sort_label(col: int, desc: bool) -> String:
-  arrow = if desc: "v" else: "^"
+sort_label(is_ar: bool, col: int, desc: bool) -> String:
+  arrow = if desc: " v" else: " ^"
   if col == 0:
-    return "Sort: Name " + arrow
+    return i18n.tr(is_ar, "sort_name") + arrow
   if col == 1:
-    return "Sort: Date " + arrow
+    return i18n.tr(is_ar, "sort_date") + arrow
   if col == 2:
-    return "Sort: Type " + arrow
-  return "Sort: Size " + arrow
+    return i18n.tr(is_ar, "sort_type") + arrow
+  return i18n.tr(is_ar, "sort_size") + arrow
 
 sort_mark(col: int, active_col: int, desc: bool) -> String:
   if col != active_col:
     return ""
   return if desc: " v" else: " ^"
 
-# Split a path into clickable breadcrumb (label, full_path) segments
 split_breadcrumbs(path: String, mut labels: List<String>, mut fulls: List<String>) -> void:
   labels.clear()
   fulls.clear()
   n = path.byteLength
   if n == 0:
     return
-  # Windows drive root (e.g. C:\Users\...)
   if n >= 2 and path.byteAt(1) == 58:
     drv = path.slice(0, 2)
     drv_root = drv + "\\"
@@ -155,7 +149,6 @@ split_breadcrumbs(path: String, mut labels: List<String>, mut fulls: List<String
       i = j + 1
     return
 
-  # POSIX path (e.g. /home/antigravity/quds)
   if path.byteAt(0) == 47:
     labels.add("/")
     fulls.add("/")
@@ -172,7 +165,6 @@ split_breadcrumbs(path: String, mut labels: List<String>, mut fulls: List<String
     labels.add(path)
     fulls.add(path)
 
-# Split preview text into individual lines for rendering in the Preview Pane
 split_lines(text: String, max_lines: int, mut lines: List<String>) -> void:
   lines.clear()
   n = text.byteLength
@@ -186,7 +178,6 @@ split_lines(text: String, max_lines: int, mut lines: List<String>) -> void:
   if start < n and lines.length < max_lines:
     lines.add(text.slice(start, n))
 
-# Find currently selected entry index by path
 find_entry_idx(entries: List<sys.FileEntry>, sel_path: String) -> int:
   if sel_path.byteLength == 0:
     return -1
@@ -197,12 +188,18 @@ find_entry_idx(entries: List<sys.FileEntry>, sel_path: String) -> int:
     i = i + 1
   return -1
 
+tab_title_for(is_ar: bool, view_mode: int, path: String) -> String:
+  if view_mode == 2:
+    return i18n.tr(is_ar, "this_pc")
+  return ui.basename_of(path)
+
 # =========================================================================
-# Panel Renderers
+# Sidebar Navigation Pane (LTR Left / RTL Right)
 # =========================================================================
 
 draw_sidebar(
   x: int, y: int, w: int, h: int,
+  is_ar: bool,
   qa_list: List<sys.QuickPin>,
   drives: List<sys.DriveInfo>,
   cur_path: String,
@@ -212,13 +209,19 @@ draw_sidebar(
   mut out_this_pc: List<int>
 ) -> void:
   sys.rect(x, y, w, h, ui.COL_SIDEBAR)
-  sys.rect(x + w - 1, y, 1, h, ui.COL_BORDER)
+  if is_ar:
+    sys.rect(x, y, 1, h, ui.COL_BORDER)
+  else:
+    sys.rect(x + w - 1, y, 1, h, ui.COL_BORDER)
 
-  sys.clip_set(x, y, w - 1, h)
+  sys.clip_set(x + 1, y, w - 2, h)
   var yy = y + 12
 
-  # Section: Quick access
-  sys.text_bold(x + 14, yy, "Quick access", ui.COL_TEXT_MUTED, 0)
+  qa_hdr = i18n.tr(is_ar, "quick_access")
+  if is_ar:
+    ui.draw_text_right(x + w - 14, yy, qa_hdr, ui.COL_TEXT_MUTED, 0, true)
+  else:
+    sys.text_bold(x + 14, yy, qa_hdr, ui.COL_TEXT_MUTED, 0)
   yy = yy + 22
 
   var i = 0
@@ -228,14 +231,22 @@ draw_sidebar(
     is_hov = ui.hit(mx, my, x + 8, yy, w - 16, 30)
     if is_active:
       sys.rrect(x + 8, yy, w - 16, 30, 5, ui.COL_SELECT)
-      sys.rrect(x + 8, yy + 6, 3, 18, 1, ui.COL_ACCENT)
+      if is_ar:
+        sys.rrect(x + w - 11, yy + 6, 3, 18, 1, ui.COL_ACCENT)
+      else:
+        sys.rrect(x + 8, yy + 6, 3, 18, 1, ui.COL_ACCENT)
     else if is_hov:
       sys.rrect(x + 8, yy, w - 16, 30, 5, ui.COL_HOVER)
 
-    ui.draw_qa_icon(q.kind, x + 16, yy + 6)
-    lbl = ui.truncate_text(q.name, w - 58, 1)
+    dname = i18n.qa_display_name(is_ar, q.name)
+    lbl = ui.truncate_text(dname, w - 58, 1)
     fg = if is_active: ui.COL_ACCENT else: ui.COL_TEXT
-    sys.text(x + 40, yy + 7, lbl, fg, 1)
+    if is_ar:
+      ui.draw_qa_icon(q.kind, x + w - 34, yy + 6)
+      ui.draw_text_right(x + w - 42, yy + 7, lbl, fg, 1, false)
+    else:
+      ui.draw_qa_icon(q.kind, x + 16, yy + 6)
+      sys.text(x + 40, yy + 7, lbl, fg, 1)
 
     if clicked and is_hov:
       out_nav_path.add(q.path)
@@ -246,30 +257,38 @@ draw_sidebar(
   sys.rect(x + 14, yy, w - 28, 1, ui.COL_BORDER)
   yy = yy + 12
 
-  # This PC button
   pc_active = view_mode == 2
   pc_hov = ui.hit(mx, my, x + 8, yy, w - 16, 32)
   if pc_active:
     sys.rrect(x + 8, yy, w - 16, 32, 5, ui.COL_SELECT)
-    sys.rrect(x + 8, yy + 6, 3, 20, 1, ui.COL_ACCENT)
+    if is_ar:
+      sys.rrect(x + w - 11, yy + 6, 3, 20, 1, ui.COL_ACCENT)
+    else:
+      sys.rrect(x + 8, yy + 6, 3, 20, 1, ui.COL_ACCENT)
   else if pc_hov:
     sys.rrect(x + 8, yy, w - 16, 32, 5, ui.COL_HOVER)
-  ui.draw_pc_icon(x + 16, yy + 7, if pc_active: ui.COL_ACCENT else: ui.COL_TEXT_SUB)
-  sys.text_bold(x + 40, yy + 8, "This PC", if pc_active: ui.COL_ACCENT else: ui.COL_TEXT, 1)
+
+  pc_lbl = i18n.tr(is_ar, "this_pc")
+  if is_ar:
+    ui.draw_pc_icon(x + w - 34, yy + 7, if pc_active: ui.COL_ACCENT else: ui.COL_TEXT_SUB)
+    ui.draw_text_right(x + w - 42, yy + 8, pc_lbl, if pc_active: ui.COL_ACCENT else: ui.COL_TEXT, 1, true)
+  else:
+    ui.draw_pc_icon(x + 16, yy + 7, if pc_active: ui.COL_ACCENT else: ui.COL_TEXT_SUB)
+    sys.text_bold(x + 40, yy + 8, pc_lbl, if pc_active: ui.COL_ACCENT else: ui.COL_TEXT, 1)
+
   if clicked and pc_hov:
     out_this_pc.add(1)
   yy = yy + 38
 
-  # Drives under This PC
   var d = 0
   while d < drives.length and yy + 44 < y + h:
     drv = drives[d]
     d_active = view_mode != 2 and cur_path == drv.path
-    d_hov = ui.hit(mx, my, x + 12, yy, w - 20, 42)
+    d_hov = ui.hit(mx, my, x + 10, yy, w - 20, 42)
     if d_active:
-      sys.rrect(x + 12, yy, w - 20, 42, 5, ui.COL_SELECT)
+      sys.rrect(x + 10, yy, w - 20, 42, 5, ui.COL_SELECT)
     else if d_hov:
-      sys.rrect(x + 12, yy, w - 20, 42, 5, ui.COL_HOVER)
+      sys.rrect(x + 10, yy, w - 20, 42, 5, ui.COL_HOVER)
 
     used_mb = drv.total_mb - drv.free_mb
     var pct = 0
@@ -280,15 +299,22 @@ draw_sidebar(
     if pct > 100:
       pct = 100
     bar_col = if pct >= 85: ui.COL_DANGER else: ui.COL_ACCENT
-
-    ui.draw_drive_icon(x + 18, yy + 6, false, bar_col)
-    sys.text(x + 40, yy + 5, ui.truncate_text(drv.name, w - 62, 1), ui.COL_TEXT, 1)
-    # Mini capacity progress bar
     bw = w - 62
-    sys.rrect(x + 40, yy + 26, bw, 5, 2, 0x2C2C34)
     fill_w = (bw * pct) / 100
-    if fill_w > 0:
-      sys.rrect(x + 40, yy + 26, fill_w, 5, 2, bar_col)
+
+    if is_ar:
+      ui.draw_drive_icon(x + w - 34, yy + 6, false, bar_col)
+      ui.draw_text_right(x + w - 42, yy + 5, ui.truncate_text(drv.name, bw, 1), ui.COL_TEXT, 1, false)
+      bx_bar = x + w - 42 - bw
+      sys.rrect(bx_bar, yy + 26, bw, 5, 2, 0x2C2C34)
+      if fill_w > 0:
+        sys.rrect(bx_bar + (bw - fill_w), yy + 26, fill_w, 5, 2, bar_col)
+    else:
+      ui.draw_drive_icon(x + 18, yy + 6, false, bar_col)
+      sys.text(x + 40, yy + 5, ui.truncate_text(drv.name, bw, 1), ui.COL_TEXT, 1)
+      sys.rrect(x + 40, yy + 26, bw, 5, 2, 0x2C2C34)
+      if fill_w > 0:
+        sys.rrect(x + 40, yy + 26, fill_w, 5, 2, bar_col)
 
     if clicked and d_hov:
       out_nav_path.add(drv.path)
@@ -298,11 +324,12 @@ draw_sidebar(
   sys.clip_reset()
 
 # =========================================================================
-# View 0: Details Table View
+# View 0: Details View (Supports Both LTR and Arabic RTL Columns)
 # =========================================================================
 
 draw_details_view(
   cx: int, cy: int, cw: int, ch: int,
+  is_ar: bool,
   entries: List<sys.FileEntry>,
   sort_col: int, sort_desc: bool,
   sel_path: String,
@@ -314,35 +341,65 @@ draw_details_view(
 ) -> void:
   sys.rect(cx, cy, cw, ch, ui.COL_SURFACE)
 
-  # Column geometry (adapts seamlessly whether Preview pane is open or closed)
-  c_name = cx + 14
-  c_size = cx + cw - 108
-  c_type = c_size - 138
-  c_date = c_type - 148
-  name_max_w = c_date - c_name - 34
-
-  # Sticky column header bar
   hdr_h = 32
   sys.rect(cx, cy, cw, hdr_h, 0x1E1E22)
   sys.rect(cx, cy + hdr_h - 1, cw, 1, ui.COL_BORDER)
 
-  sys.text_bold(c_name + 24, cy + 8, "Name" + sort_mark(0, sort_col, sort_desc), ui.COL_TEXT_SUB, 0)
-  sys.rect(c_date - 8, cy + 7, 1, 18, ui.COL_BORDER)
-  sys.text_bold(c_date, cy + 8, "Date modified" + sort_mark(1, sort_col, sort_desc), ui.COL_TEXT_SUB, 0)
-  sys.rect(c_type - 8, cy + 7, 1, 18, ui.COL_BORDER)
-  sys.text_bold(c_type, cy + 8, "Type" + sort_mark(2, sort_col, sort_desc), ui.COL_TEXT_SUB, 0)
-  sys.rect(c_size - 8, cy + 7, 1, 18, ui.COL_BORDER)
-  sys.text_bold(c_size, cy + 8, "Size" + sort_mark(3, sort_col, sort_desc), ui.COL_TEXT_SUB, 0)
+  # Column coordinates for LTR vs RTL
+  var c_name = cx + 14
+  var c_size = cx + cw - 108
+  var c_type = c_size - 138
+  var c_date = c_type - 148
+  var name_max_w = c_date - c_name - 34
 
-  if clicked and ui.hit(mx, my, cx, cy, cw - 12, hdr_h):
-    if mx < c_date - 8:
-      out_sort_col.add(0)
-    else if mx < c_type - 8:
-      out_sort_col.add(1)
-    else if mx < c_size - 8:
-      out_sort_col.add(2)
-    else:
-      out_sort_col.add(3)
+  # RTL columns (from left to right): [Size] | [Type] | [Date] | [Name + icon]
+  r_size_x = cx + 18
+  r_type_r = cx + 236
+  r_date_r = cx + 382
+  r_name_r = cx + cw - 42
+  r_name_w = r_name_r - (r_date_r + 16)
+
+  h_name = i18n.tr(is_ar, "col_name") + sort_mark(0, sort_col, sort_desc)
+  h_date = i18n.tr(is_ar, "col_date") + sort_mark(1, sort_col, sort_desc)
+  h_type = i18n.tr(is_ar, "col_type") + sort_mark(2, sort_col, sort_desc)
+  h_size = i18n.tr(is_ar, "col_size") + sort_mark(3, sort_col, sort_desc)
+
+  if is_ar:
+    ui.draw_text_right(r_name_r, cy + 8, h_name, ui.COL_TEXT_SUB, 0, true)
+    sys.rect(r_date_r + 16, cy + 7, 1, 18, ui.COL_BORDER)
+    ui.draw_text_right(r_date_r, cy + 8, h_date, ui.COL_TEXT_SUB, 0, true)
+    sys.rect(r_type_r + 16, cy + 7, 1, 18, ui.COL_BORDER)
+    ui.draw_text_right(r_type_r, cy + 8, h_type, ui.COL_TEXT_SUB, 0, true)
+    sys.rect(r_size_x + 86, cy + 7, 1, 18, ui.COL_BORDER)
+    ui.draw_text_right(r_size_x + 74, cy + 8, h_size, ui.COL_TEXT_SUB, 0, true)
+
+    if clicked and ui.hit(mx, my, cx + 12, cy, cw - 12, hdr_h):
+      if mx > r_date_r + 16:
+        out_sort_col.add(0)
+      else if mx > r_type_r + 16:
+        out_sort_col.add(1)
+      else if mx > r_size_x + 86:
+        out_sort_col.add(2)
+      else:
+        out_sort_col.add(3)
+  else:
+    sys.text_bold(c_name + 24, cy + 8, h_name, ui.COL_TEXT_SUB, 0)
+    sys.rect(c_date - 8, cy + 7, 1, 18, ui.COL_BORDER)
+    sys.text_bold(c_date, cy + 8, h_date, ui.COL_TEXT_SUB, 0)
+    sys.rect(c_type - 8, cy + 7, 1, 18, ui.COL_BORDER)
+    sys.text_bold(c_type, cy + 8, h_type, ui.COL_TEXT_SUB, 0)
+    sys.rect(c_size - 8, cy + 7, 1, 18, ui.COL_BORDER)
+    sys.text_bold(c_size, cy + 8, h_size, ui.COL_TEXT_SUB, 0)
+
+    if clicked and ui.hit(mx, my, cx, cy, cw - 12, hdr_h):
+      if mx < c_date - 8:
+        out_sort_col.add(0)
+      else if mx < c_type - 8:
+        out_sort_col.add(1)
+      else if mx < c_size - 8:
+        out_sort_col.add(2)
+      else:
+        out_sort_col.add(3)
 
   list_y = cy + hdr_h
   list_h = ch - hdr_h
@@ -350,10 +407,15 @@ draw_details_view(
   vis_rows = list_h / row_h
 
   if entries.length == 0:
-    sys.text(cx + 32, list_y + 32, "This folder is empty (or no items match your search filter).", ui.COL_TEXT_MUTED, 1)
+    emp = i18n.tr(is_ar, "empty_folder")
+    if is_ar:
+      ui.draw_text_right(cx + cw - 32, list_y + 32, emp, ui.COL_TEXT_MUTED, 1, false)
+    else:
+      sys.text(cx + 32, list_y + 32, emp, ui.COL_TEXT_MUTED, 1)
     return
 
-  sys.clip_set(cx, list_y, cw - 12, list_h)
+  clip_x = if is_ar: cx + 12 else: cx
+  sys.clip_set(clip_x, list_y, cw - 12, list_h)
   var r = 0
   while r < vis_rows + 1:
     idx = scroll_pos + r
@@ -362,29 +424,46 @@ draw_details_view(
     e = entries[idx]
     ry = list_y + r * row_h
     is_sel = e.path == sel_path
-    is_hov = ui.hit(mx, my, cx + 6, ry, cw - 18, row_h)
+    row_x = if is_ar: cx + 12 else: cx + 6
+    row_w = cw - 18
+    is_hov = ui.hit(mx, my, row_x, ry, row_w, row_h)
 
     if is_sel:
-      sys.rrect(cx + 6, ry + 1, cw - 18, row_h - 2, 4, ui.COL_SELECT)
-      sys.rrect(cx + 6, ry + 6, 3, row_h - 12, 1, ui.COL_ACCENT)
+      sys.rrect(row_x, ry + 1, row_w, row_h - 2, 4, ui.COL_SELECT)
+      if is_ar:
+        sys.rrect(row_x + row_w - 3, ry + 6, 3, row_h - 12, 1, ui.COL_ACCENT)
+      else:
+        sys.rrect(row_x, ry + 6, 3, row_h - 12, 1, ui.COL_ACCENT)
     else if is_hov:
-      sys.rrect(cx + 6, ry + 1, cw - 18, row_h - 2, 4, ui.COL_HOVER)
+      sys.rrect(row_x, ry + 1, row_w, row_h - 2, 4, ui.COL_HOVER)
     else if (r % 2) == 1:
-      sys.rect(cx + 6, ry + 1, cw - 18, row_h - 2, 0x1C1C20)
-
-    if e.is_dir:
-      ui.draw_folder_small(c_name, ry + 6)
-    else:
-      ui.draw_file_small(c_name, ry + 6, e.ext)
+      sys.rect(row_x, ry + 1, row_w, row_h - 2, 0x1C1C20)
 
     name_col = if e.is_hidden: ui.COL_TEXT_MUTED else: ui.COL_TEXT
-    sys.text(c_name + 24, ry + 7, ui.truncate_text(e.name, name_max_w, 1), name_col, 1)
-    sys.text(c_date, ry + 8, e.mtime_str, ui.COL_TEXT_SUB, 0)
-    sys.text(c_type, ry + 8, ui.truncate_text(ui.file_type_label(e.is_dir, e.ext), 126, 0), ui.COL_TEXT_SUB, 0)
-    if not e.is_dir:
-      sz_s = ui.fmt_size(e.size)
-      sw = sys.text_width(sz_s, 0)
-      sys.text(cx + cw - 20 - sw, ry + 8, sz_s, ui.COL_TEXT_SUB, 0)
+    t_lbl = i18n.file_type_label(is_ar, e.is_dir, e.ext)
+
+    if is_ar:
+      if e.is_dir:
+        ui.draw_folder_small(cx + cw - 34, ry + 6)
+      else:
+        ui.draw_file_small(cx + cw - 34, ry + 6, e.ext)
+      ui.draw_text_right(r_name_r, ry + 7, ui.truncate_text(e.name, r_name_w, 1), name_col, 1, false)
+      ui.draw_text_right(r_date_r, ry + 8, e.mtime_str, ui.COL_TEXT_SUB, 0, false)
+      ui.draw_text_right(r_type_r, ry + 8, ui.truncate_text(t_lbl, 124, 0), ui.COL_TEXT_SUB, 0, false)
+      if not e.is_dir:
+        sys.text(r_size_x, ry + 8, ui.fmt_size(e.size), ui.COL_TEXT_SUB, 0)
+    else:
+      if e.is_dir:
+        ui.draw_folder_small(c_name, ry + 6)
+      else:
+        ui.draw_file_small(c_name, ry + 6, e.ext)
+      sys.text(c_name + 24, ry + 7, ui.truncate_text(e.name, name_max_w, 1), name_col, 1)
+      sys.text(c_date, ry + 8, e.mtime_str, ui.COL_TEXT_SUB, 0)
+      sys.text(c_type, ry + 8, ui.truncate_text(t_lbl, 126, 0), ui.COL_TEXT_SUB, 0)
+      if not e.is_dir:
+        sz_s = ui.fmt_size(e.size)
+        sw = sys.text_width(sz_s, 0)
+        sys.text(cx + cw - 20 - sw, ry + 8, sz_s, ui.COL_TEXT_SUB, 0)
 
     if is_hov:
       if dbl_clicked:
@@ -395,14 +474,16 @@ draw_details_view(
     r = r + 1
 
   sys.clip_reset()
-  ui.draw_scrollbar(cx + cw - 9, list_y + 4, list_h - 8, scroll_pos, vis_rows, entries.length)
+  sb_x = if is_ar: cx + 3 else: cx + cw - 9
+  ui.draw_scrollbar(sb_x, list_y + 4, list_h - 8, scroll_pos, vis_rows, entries.length)
 
 # =========================================================================
-# View 1: Large Icons Grid View
+# View 1: Large Icons Grid View (LTR & RTL)
 # =========================================================================
 
 draw_icons_view(
   cx: int, cy: int, cw: int, ch: int,
+  is_ar: bool,
   entries: List<sys.FileEntry>,
   sel_path: String,
   scroll_pos: int,
@@ -413,7 +494,11 @@ draw_icons_view(
   sys.rect(cx, cy, cw, ch, ui.COL_SURFACE)
 
   if entries.length == 0:
-    sys.text(cx + 32, cy + 32, "This folder is empty (or no items match your search filter).", ui.COL_TEXT_MUTED, 1)
+    emp = i18n.tr(is_ar, "empty_folder")
+    if is_ar:
+      ui.draw_text_right(cx + cw - 32, cy + 32, emp, ui.COL_TEXT_MUTED, 1, false)
+    else:
+      sys.text(cx + 32, cy + 32, emp, ui.COL_TEXT_MUTED, 1)
     return
 
   pad = 14
@@ -428,7 +513,7 @@ draw_icons_view(
   if vis_rows < 1:
     vis_rows = 1
 
-  sys.clip_set(cx, cy, cw - 12, ch)
+  sys.clip_set(cx, cy, cw, ch)
   var r = 0
   while r < vis_rows + 1:
     row_idx = scroll_pos + r
@@ -440,7 +525,7 @@ draw_icons_view(
       if idx >= entries.length:
         break
       e = entries[idx]
-      bx = cx + pad + c * (card_w + gap)
+      bx = if is_ar: cx + cw - pad - card_w - c * (card_w + gap) else: cx + pad + c * (card_w + gap)
       by = cy + pad + r * (card_h + gap)
       is_sel = e.path == sel_path
       is_hov = ui.hit(mx, my, bx, by, card_w, card_h)
@@ -465,7 +550,7 @@ draw_icons_view(
       lw = sys.text_width(lbl, 1)
       sys.text(bx + (card_w - lw) / 2, by + 66, lbl, ui.COL_TEXT, 1)
 
-      sub = if e.is_dir: "Folder" else: ui.fmt_size(e.size)
+      sub = if e.is_dir: i18n.tr(is_ar, "type_folder") else: ui.fmt_size(e.size)
       sw = sys.text_width(sub, 0)
       sys.text(bx + (card_w - sw) / 2, by + 88, sub, ui.COL_TEXT_MUTED, 0)
 
@@ -479,14 +564,16 @@ draw_icons_view(
     r = r + 1
 
   sys.clip_reset()
-  ui.draw_scrollbar(cx + cw - 9, cy + 8, ch - 16, scroll_pos, vis_rows, total_rows)
+  sb_x = if is_ar: cx + 3 else: cx + cw - 9
+  ui.draw_scrollbar(sb_x, cy + 8, ch - 16, scroll_pos, vis_rows, total_rows)
 
 # =========================================================================
-# View 2: This PC Overview (Folders + Devices and Drives)
+# View 2: This PC Overview (LTR & Arabic RTL)
 # =========================================================================
 
 draw_this_pc_view(
   cx: int, cy: int, cw: int, ch: int,
+  is_ar: bool,
   qa_list: List<sys.QuickPin>,
   drives: List<sys.DriveInfo>,
   mx: int, my: int, clicked: bool,
@@ -496,11 +583,16 @@ draw_this_pc_view(
   sys.clip_set(cx, cy, cw, ch)
 
   var yy = cy + 18
-  sys.text_bold(cx + 22, yy, "Folders ({qa_list.length})", ui.COL_TEXT, 1)
-  sys.rect(cx + 125, yy + 9, cw - 150, 1, ui.COL_BORDER)
+  fhdr = i18n.tr(is_ar, "folders") + " ({qa_list.length})"
+  fhw = sys.text_width(fhdr, 1)
+  if is_ar:
+    ui.draw_text_right(cx + cw - 22, yy, fhdr, ui.COL_TEXT, 1, true)
+    sys.rect(cx + 22, yy + 9, cw - 54 - fhw, 1, ui.COL_BORDER)
+  else:
+    sys.text_bold(cx + 22, yy, fhdr, ui.COL_TEXT, 1)
+    sys.rect(cx + 32 + fhw, yy + 9, cw - 54 - fhw, 1, ui.COL_BORDER)
   yy = yy + 28
 
-  # Quick folders grid
   fc_w = 224
   fc_h = 62
   gap = 12
@@ -512,15 +604,21 @@ draw_this_pc_view(
     q = qa_list[i]
     col_i = i % fcols
     row_i = i / fcols
-    bx = cx + 22 + col_i * (fc_w + gap)
+    bx = if is_ar: cx + cw - 22 - fc_w - col_i * (fc_w + gap) else: cx + 22 + col_i * (fc_w + gap)
     by = yy + row_i * (fc_h + gap)
     hov = ui.hit(mx, my, bx, by, fc_w, fc_h)
     sys.rrect(bx, by, fc_w, fc_h, 7, if hov: ui.COL_HOVER else: 0x202026)
     sys.rrect_outline(bx, by, fc_w, fc_h, 7, if hov: ui.COL_ACCENT else: ui.COL_BORDER)
 
-    ui.draw_folder_large(bx + 10, by + 9)
-    sys.text_bold(bx + 68, by + 14, ui.truncate_text(q.name, fc_w - 80, 1), ui.COL_TEXT, 1)
-    sys.text(bx + 68, by + 36, ui.truncate_text(q.path, fc_w - 80, 0), ui.COL_TEXT_MUTED, 0)
+    dname = i18n.qa_display_name(is_ar, q.name)
+    if is_ar:
+      ui.draw_folder_large(bx + fc_w - 58, by + 9)
+      ui.draw_text_right(bx + fc_w - 68, by + 14, ui.truncate_text(dname, fc_w - 80, 1), ui.COL_TEXT, 1, true)
+      ui.draw_text_right(bx + fc_w - 68, by + 36, ui.truncate_text(q.path, fc_w - 80, 0), ui.COL_TEXT_MUTED, 0, false)
+    else:
+      ui.draw_folder_large(bx + 10, by + 9)
+      sys.text_bold(bx + 68, by + 14, ui.truncate_text(dname, fc_w - 80, 1), ui.COL_TEXT, 1)
+      sys.text(bx + 68, by + 36, ui.truncate_text(q.path, fc_w - 80, 0), ui.COL_TEXT_MUTED, 0)
 
     if clicked and hov:
       out_nav_path.add(q.path)
@@ -529,9 +627,14 @@ draw_this_pc_view(
   frows = (qa_list.length + fcols - 1) / fcols
   yy = yy + frows * (fc_h + gap) + 22
 
-  # Devices and drives section
-  sys.text_bold(cx + 22, yy, "Devices and drives ({drives.length})", ui.COL_TEXT, 1)
-  sys.rect(cx + 190, yy + 9, cw - 215, 1, ui.COL_BORDER)
+  dhdr = i18n.tr(is_ar, "devices_drives") + " ({drives.length})"
+  dhw = sys.text_width(dhdr, 1)
+  if is_ar:
+    ui.draw_text_right(cx + cw - 22, yy, dhdr, ui.COL_TEXT, 1, true)
+    sys.rect(cx + 22, yy + 9, cw - 54 - dhw, 1, ui.COL_BORDER)
+  else:
+    sys.text_bold(cx + 22, yy, dhdr, ui.COL_TEXT, 1)
+    sys.rect(cx + 32 + dhw, yy + 9, cw - 54 - dhw, 1, ui.COL_BORDER)
   yy = yy + 30
 
   dc_w = 340
@@ -544,7 +647,7 @@ draw_this_pc_view(
     drv = drives[d]
     col_d = d % dcols
     row_d = d / dcols
-    bx = cx + 22 + col_d * (dc_w + 14)
+    bx = if is_ar: cx + cw - 22 - dc_w - col_d * (dc_w + 14) else: cx + 22 + col_d * (dc_w + 14)
     by = yy + row_d * (dc_h + 14)
     hov = ui.hit(mx, my, bx, by, dc_w, dc_h)
 
@@ -560,24 +663,30 @@ draw_this_pc_view(
     if pct > 100:
       pct = 100
     bar_col = if pct >= 85: ui.COL_DANGER else: ui.COL_ACCENT
-
-    ui.draw_drive_icon(bx + 14, by + 22, true, bar_col)
-    sys.text_bold(bx + 68, by + 12, ui.truncate_text(drv.name, dc_w - 134, 1), ui.COL_TEXT, 1)
-
-    # Filesystem badge (NTFS / ext4 / overlay)
     fs_w = sys.text_width(drv.fs, 0) + 12
-    sys.rrect(bx + dc_w - fs_w - 12, by + 12, fs_w, 18, 4, 0x2A2D36)
-    sys.text(bx + dc_w - fs_w - 6, by + 14, drv.fs, ui.COL_ACCENT, 0)
-
-    # Capacity bar
     bw = dc_w - 84
-    sys.rrect(bx + 68, by + 38, bw, 12, 4, 0x2C2C34)
     fw = (bw * pct) / 100
-    if fw > 0:
-      sys.rrect(bx + 68, by + 38, fw, 12, 4, bar_col)
+    cap_s = ui.fmt_mb(drv.free_mb) + " " + i18n.tr(is_ar, "free_of") + " " + ui.fmt_mb(drv.total_mb) + "  ({pct}% " + i18n.tr(is_ar, "used") + ")"
 
-    cap_s = ui.fmt_mb(drv.free_mb) + " free of " + ui.fmt_mb(drv.total_mb) + "  ({pct}% used)"
-    sys.text(bx + 68, by + 58, cap_s, ui.COL_TEXT_SUB, 0)
+    if is_ar:
+      ui.draw_drive_icon(bx + dc_w - 58, by + 22, true, bar_col)
+      ui.draw_text_right(bx + dc_w - 68, by + 12, ui.truncate_text(drv.name, dc_w - 134, 1), ui.COL_TEXT, 1, true)
+      sys.rrect(bx + 12, by + 12, fs_w, 18, 4, 0x2A2D36)
+      sys.text(bx + 18, by + 14, drv.fs, ui.COL_ACCENT, 0)
+      bar_x = bx + dc_w - 68 - bw
+      sys.rrect(bar_x, by + 38, bw, 12, 4, 0x2C2C34)
+      if fw > 0:
+        sys.rrect(bar_x + (bw - fw), by + 38, fw, 12, 4, bar_col)
+      ui.draw_text_right(bx + dc_w - 68, by + 58, cap_s, ui.COL_TEXT_SUB, 0, false)
+    else:
+      ui.draw_drive_icon(bx + 14, by + 22, true, bar_col)
+      sys.text_bold(bx + 68, by + 12, ui.truncate_text(drv.name, dc_w - 134, 1), ui.COL_TEXT, 1)
+      sys.rrect(bx + dc_w - fs_w - 12, by + 12, fs_w, 18, 4, 0x2A2D36)
+      sys.text(bx + dc_w - fs_w - 6, by + 14, drv.fs, ui.COL_ACCENT, 0)
+      sys.rrect(bx + 68, by + 38, bw, 12, 4, 0x2C2C34)
+      if fw > 0:
+        sys.rrect(bx + 68, by + 38, fw, 12, 4, bar_col)
+      sys.text(bx + 68, by + 58, cap_s, ui.COL_TEXT_SUB, 0)
 
     if clicked and hov:
       out_nav_path.add(drv.path)
@@ -586,11 +695,12 @@ draw_this_pc_view(
   sys.clip_reset()
 
 # =========================================================================
-# Right Details & Live File Preview Pane
+# Preview & Details Pane (LTR Right / Arabic RTL Left)
 # =========================================================================
 
 draw_preview_pane(
   px: int, py: int, pw: int, ph: int,
+  is_ar: bool,
   has_sel: bool,
   entry: sys.FileEntry,
   preview_lines: List<String>,
@@ -598,76 +708,119 @@ draw_preview_pane(
   cur_path: String,
   total_items: int,
   mx: int, my: int, clicked: bool,
-  mut out_action: List<int> # 1=Open, 2=Rename, 3=Delete, 4=Properties
+  mut out_action: List<int>
 ) -> void:
   sys.rect(px, py, pw, ph, ui.COL_PREVIEW)
-  sys.rect(px, py, 1, ph, ui.COL_BORDER)
-  sys.clip_set(px + 1, py, pw - 1, ph)
+  if is_ar:
+    sys.rect(px + pw - 1, py, 1, ph, ui.COL_BORDER)
+  else:
+    sys.rect(px, py, 1, ph, ui.COL_BORDER)
+  sys.clip_set(px + 1, py, pw - 2, ph)
 
   if not has_sel:
-    # Folder summary when nothing selected
     ui.draw_folder_large(px + (pw - 48) / 2, py + 32)
-    bname = ui.basename_of(cur_path)
-    bw = sys.text_width(ui.truncate_text(bname, pw - 28, 1), 1)
-    sys.text_bold(px + (pw - bw) / 2, py + 88, ui.truncate_text(bname, pw - 28, 1), ui.COL_TEXT, 1)
-    sub = "{total_items} items in this location"
+    bname = ui.truncate_text(ui.basename_of(cur_path), pw - 28, 1)
+    bw = sys.text_width(bname, 1)
+    sys.text_bold(px + (pw - bw) / 2, py + 88, bname, ui.COL_TEXT, 1)
+    sub = "{total_items} " + i18n.tr(is_ar, "items")
     sw = sys.text_width(sub, 0)
     sys.text(px + (pw - sw) / 2, py + 112, sub, ui.COL_TEXT_SUB, 0)
     sys.rect(px + 16, py + 140, pw - 32, 1, ui.COL_BORDER)
-    sys.text(px + 16, py + 156, "Select a file or folder to inspect", ui.COL_TEXT_MUTED, 0)
-    sys.text(px + 16, py + 174, "properties and live text/hex preview.", ui.COL_TEXT_MUTED, 0)
+    if is_ar:
+      ui.draw_text_right(px + pw - 16, py + 156, i18n.tr(true, "select_hint1"), ui.COL_TEXT_MUTED, 0, false)
+      ui.draw_text_right(px + pw - 16, py + 174, i18n.tr(true, "select_hint2"), ui.COL_TEXT_MUTED, 0, false)
+    else:
+      sys.text(px + 16, py + 156, i18n.tr(false, "select_hint1"), ui.COL_TEXT_MUTED, 0)
+      sys.text(px + 16, py + 174, i18n.tr(false, "select_hint2"), ui.COL_TEXT_MUTED, 0)
     sys.clip_reset()
     return
 
-  # Large icon + name + type badge
-  if entry.is_dir:
-    ui.draw_folder_large(px + 18, py + 16)
+  ftype = i18n.file_type_label(is_ar, entry.is_dir, entry.ext)
+  if is_ar:
+    if entry.is_dir:
+      ui.draw_folder_large(px + pw - 66, py + 16)
+    else:
+      ui.draw_file_large(px + pw - 66, py + 14, entry.ext)
+    ui.draw_text_right(px + pw - 76, py + 20, ui.truncate_text(entry.name, pw - 92, 1), ui.COL_TEXT, 1, true)
+    ui.draw_text_right(px + pw - 76, py + 42, ftype, ui.COL_ACCENT, 0, false)
   else:
-    ui.draw_file_large(px + 18, py + 14, entry.ext)
+    if entry.is_dir:
+      ui.draw_folder_large(px + 18, py + 16)
+    else:
+      ui.draw_file_large(px + 18, py + 14, entry.ext)
+    sys.text_bold(px + 76, py + 20, ui.truncate_text(entry.name, pw - 92, 1), ui.COL_TEXT, 1)
+    sys.text(px + 76, py + 42, ftype, ui.COL_ACCENT, 0)
 
-  sys.text_bold(px + 76, py + 20, ui.truncate_text(entry.name, pw - 92, 1), ui.COL_TEXT, 1)
-  ftype = ui.file_type_label(entry.is_dir, entry.ext)
-  sys.text(px + 76, py + 42, ftype, ui.COL_ACCENT, 0)
-
-  # Quick action strip
   ay = py + 76
-  if ui.draw_button(px + 16, ay, 82, 28, "Open", mx, my, true, false) and clicked:
-    out_action.add(1)
-  if ui.draw_button(px + 106, ay, 86, 28, "Rename", mx, my, false, false) and clicked:
-    out_action.add(2)
-  if ui.draw_button(px + 200, ay, 86, 28, "Delete", mx, my, false, true) and clicked:
-    out_action.add(3)
+  if is_ar:
+    if ui.draw_button(px + pw - 98, ay, 82, 28, i18n.tr(true, "open"), mx, my, true, false) and clicked:
+      out_action.add(1)
+    if ui.draw_button(px + pw - 192, ay, 86, 28, i18n.tr(true, "rename"), mx, my, false, false) and clicked:
+      out_action.add(2)
+    if ui.draw_button(px + 16, ay, 86, 28, i18n.tr(true, "delete"), mx, my, false, true) and clicked:
+      out_action.add(3)
+  else:
+    if ui.draw_button(px + 16, ay, 82, 28, i18n.tr(false, "open"), mx, my, true, false) and clicked:
+      out_action.add(1)
+    if ui.draw_button(px + 106, ay, 86, 28, i18n.tr(false, "rename"), mx, my, false, false) and clicked:
+      out_action.add(2)
+    if ui.draw_button(px + 200, ay, 86, 28, i18n.tr(false, "delete"), mx, my, false, true) and clicked:
+      out_action.add(3)
 
-  # Metadata grid
   var my0 = py + 118
   sys.rect(px + 16, my0, pw - 32, 1, ui.COL_BORDER)
   my0 = my0 + 12
-  sys.text_bold(px + 16, my0, "Properties", ui.COL_TEXT_SUB, 0)
-  my0 = my0 + 22
 
-  sys.text(px + 16, my0, "Size:", ui.COL_TEXT_MUTED, 0)
-  sz_val = if entry.is_dir: "{folder_children} items" else: "{ui.fmt_size(entry.size)} ({entry.size} B)"
-  sys.text(px + 92, my0, ui.truncate_text(sz_val, pw - 106, 0), ui.COL_TEXT, 0)
-  my0 = my0 + 20
+  var sz_val = ""
+  if entry.is_dir:
+    sz_val = "{folder_children} " + i18n.tr(is_ar, "items")
+  else:
+    sz_val = "{ui.fmt_size(entry.size)} ({entry.size} B)"
+  loc_val = ui.truncate_text(sys.parent_path(entry.path), pw - 108, 0)
+  var prev_hdr = ""
+  if entry.is_dir:
+    prev_hdr = i18n.tr(is_ar, "folder_summary")
+  else:
+    prev_hdr = i18n.tr(is_ar, "live_preview")
 
-  sys.text(px + 16, my0, "Modified:", ui.COL_TEXT_MUTED, 0)
-  sys.text(px + 92, my0, entry.mtime_str, ui.COL_TEXT, 0)
-  my0 = my0 + 20
-
-  sys.text(px + 16, my0, "Attributes:", ui.COL_TEXT_MUTED, 0)
-  sys.text(px + 92, my0, entry.perms_str, ui.COL_TEXT, 0)
-  my0 = my0 + 20
-
-  sys.text(px + 16, my0, "Location:", ui.COL_TEXT_MUTED, 0)
-  sys.text(px + 92, my0, ui.truncate_text(sys.parent_path(entry.path), pw - 106, 0), ui.COL_TEXT_SUB, 0)
-  my0 = my0 + 26
-
-  sys.rect(px + 16, my0, pw - 32, 1, ui.COL_BORDER)
-  my0 = my0 + 12
-
-  # Live Preview Section
-  sys.text_bold(px + 16, my0, if entry.is_dir: "Folder summary" else: "Live file preview", ui.COL_TEXT_SUB, 0)
-  my0 = my0 + 22
+  if is_ar:
+    ui.draw_text_right(px + pw - 16, my0, i18n.tr(true, "properties"), ui.COL_TEXT_SUB, 0, true)
+    my0 = my0 + 22
+    ui.draw_text_right(px + pw - 16, my0, i18n.tr(true, "size_lbl"), ui.COL_TEXT_MUTED, 0, false)
+    ui.draw_text_right(px + pw - 86, my0, ui.truncate_text(sz_val, pw - 104, 0), ui.COL_TEXT, 0, false)
+    my0 = my0 + 20
+    ui.draw_text_right(px + pw - 16, my0, i18n.tr(true, "modified_lbl"), ui.COL_TEXT_MUTED, 0, false)
+    ui.draw_text_right(px + pw - 86, my0, entry.mtime_str, ui.COL_TEXT, 0, false)
+    my0 = my0 + 20
+    ui.draw_text_right(px + pw - 16, my0, i18n.tr(true, "attrs_lbl"), ui.COL_TEXT_MUTED, 0, false)
+    ui.draw_text_right(px + pw - 86, my0, entry.perms_str, ui.COL_TEXT, 0, false)
+    my0 = my0 + 20
+    ui.draw_text_right(px + pw - 16, my0, i18n.tr(true, "location_lbl"), ui.COL_TEXT_MUTED, 0, false)
+    ui.draw_text_right(px + pw - 86, my0, loc_val, ui.COL_TEXT_SUB, 0, false)
+    my0 = my0 + 26
+    sys.rect(px + 16, my0, pw - 32, 1, ui.COL_BORDER)
+    my0 = my0 + 12
+    ui.draw_text_right(px + pw - 16, my0, prev_hdr, ui.COL_TEXT_SUB, 0, true)
+    my0 = my0 + 22
+  else:
+    sys.text_bold(px + 16, my0, i18n.tr(false, "properties"), ui.COL_TEXT_SUB, 0)
+    my0 = my0 + 22
+    sys.text(px + 16, my0, i18n.tr(false, "size_lbl"), ui.COL_TEXT_MUTED, 0)
+    sys.text(px + 92, my0, ui.truncate_text(sz_val, pw - 106, 0), ui.COL_TEXT, 0)
+    my0 = my0 + 20
+    sys.text(px + 16, my0, i18n.tr(false, "modified_lbl"), ui.COL_TEXT_MUTED, 0)
+    sys.text(px + 92, my0, entry.mtime_str, ui.COL_TEXT, 0)
+    my0 = my0 + 20
+    sys.text(px + 16, my0, i18n.tr(false, "attrs_lbl"), ui.COL_TEXT_MUTED, 0)
+    sys.text(px + 92, my0, entry.perms_str, ui.COL_TEXT, 0)
+    my0 = my0 + 20
+    sys.text(px + 16, my0, i18n.tr(false, "location_lbl"), ui.COL_TEXT_MUTED, 0)
+    sys.text(px + 92, my0, loc_val, ui.COL_TEXT_SUB, 0)
+    my0 = my0 + 26
+    sys.rect(px + 16, my0, pw - 32, 1, ui.COL_BORDER)
+    my0 = my0 + 12
+    sys.text_bold(px + 16, my0, prev_hdr, ui.COL_TEXT_SUB, 0)
+    my0 = my0 + 22
 
   box_h = py + ph - my0 - 14
   if box_h > 60:
@@ -675,9 +828,14 @@ draw_preview_pane(
     sys.rrect_outline(px + 14, my0, pw - 28, box_h, 6, ui.COL_BORDER)
     sys.clip_set(px + 20, my0 + 6, pw - 40, box_h - 12)
     if entry.is_dir:
-      sys.text(px + 22, my0 + 12, "Contains {folder_children} entries.", ui.COL_TEXT, 0)
-      sys.text(px + 22, my0 + 32, "Double-click or press Enter to", ui.COL_TEXT_MUTED, 0)
-      sys.text(px + 22, my0 + 48, "browse this directory.", ui.COL_TEXT_MUTED, 0)
+      if is_ar:
+        ui.draw_text_right(px + pw - 22, my0 + 12, "يحتوي على {folder_children} عنصر", ui.COL_TEXT, 0, false)
+        ui.draw_text_right(px + pw - 22, my0 + 32, "انقر مرتين أو اضغط Enter", ui.COL_TEXT_MUTED, 0, false)
+        ui.draw_text_right(px + pw - 22, my0 + 48, "لاستعراض محتويات المجلد.", ui.COL_TEXT_MUTED, 0, false)
+      else:
+        sys.text(px + 22, my0 + 12, "Contains {folder_children} entries.", ui.COL_TEXT, 0)
+        sys.text(px + 22, my0 + 32, "Double-click or press Enter to", ui.COL_TEXT_MUTED, 0)
+        sys.text(px + 22, my0 + 48, "browse this directory.", ui.COL_TEXT_MUTED, 0)
     else:
       var li = 0
       var ly = my0 + 8
@@ -688,23 +846,38 @@ draw_preview_pane(
           lcol = 0x6AA87A
         else if line_s.byteLength > 0 and line_s.byteAt(0) == 91:
           lcol = ui.COL_ACCENT
-        sys.text(px + 22, ly, line_s, lcol, 0)
+        # Check if this preview line starts with Arabic UTF-8 (>= 0xD8) to right-align cleanly
+        var line_is_ar = false
+        var bi = 0
+        while bi < line_s.byteLength:
+          b = line_s.byteAt(bi)
+          if b >= 216 and b <= 219:
+            line_is_ar = true
+            break
+          bi = bi + 1
+        if line_is_ar:
+          ui.draw_text_right(px + pw - 22, ly, line_s, lcol, 0, false)
+        else:
+          sys.text(px + 22, ly, line_s, lcol, 0)
         ly = ly + 15
         li = li + 1
   sys.clip_reset()
 
 # =========================================================================
-# Main Application Entry
+# Main Application Loop
 # =========================================================================
 
 main() -> int:
-  if not sys.init("File Explorer - Quds Native", WIN_W, WIN_H):
+  lang_env = env.get_var_or("QUDS_FE_LANG", "en").toLower()
+  var is_ar = lang_env == "ar" or lang_env == "arabic"
+
+  win_title = i18n.tr(is_ar, "app_title")
+  if not sys.init(win_title, WIN_W, WIN_H):
     print "Failed to initialize Quds File Explorer"
     return 1
   defer:
     sys.shutdown()
 
-  # Optional automated capture / benchmark env vars
   exit_after_ms = parse_int_or(env.get_var_or("QUDS_FE_EXIT_MS", "0"), 0)
   init_path_env = env.get_var_or("QUDS_FE_PATH", "")
   init_view_env = parse_int_or(env.get_var_or("QUDS_FE_VIEW", "0"), 0)
@@ -722,7 +895,7 @@ main() -> int:
   if init_path_env.byteLength > 0 and sys.path_is_dir(init_path_env):
     cur_path = init_path_env
 
-  var view_mode = init_view_env # 0=Details, 1=Large Icons, 2=This PC
+  var view_mode = init_view_env
   if view_mode < 0 or view_mode > 2:
     view_mode = 0
 
@@ -735,27 +908,22 @@ main() -> int:
   var addr_editing = false
   var addr_text = cur_path
 
-  # Multi-tab state (starts with 2 tabs like Windows 11 File Explorer)
   var tabs: List<sys.ExplorerTab> = []
-  tabs.add(sys.ExplorerTab(if view_mode == 2: "This PC" else: ui.basename_of(cur_path), cur_path, view_mode, 0))
+  tabs.add(sys.ExplorerTab(tab_title_for(is_ar, view_mode, cur_path), cur_path, view_mode, 0))
   second_path = if qa_list.length > 0: qa_list[0].path else: sys.home_dir()
-  tabs.add(sys.ExplorerTab("This PC", second_path, 2, 0))
+  tabs.add(sys.ExplorerTab(i18n.tr(is_ar, "this_pc"), second_path, 2, 0))
   var active_tab = 0
 
-  # Back / Forward history
   var back_stack: List<String> = []
   var fwd_stack: List<String> = []
 
-  # Clipboard (0=None, 1=Copy, 2=Cut)
   var clip_mode = 0
   var clip_path = ""
   var clip_name = ""
 
-  # Modal dialogs (0=None, 1=New Folder, 2=Rename, 3=Delete Confirm, 4=Properties)
   var modal_mode = 0
   var modal_input = ""
 
-  # Directory entries & preview cache
   var all_entries: List<sys.FileEntry> = []
   var view_entries: List<sys.FileEntry> = []
   var sel_path = ""
@@ -764,20 +932,17 @@ main() -> int:
   var preview_lines: List<String> = []
   var preview_folder_count = 0
 
-  # Load initial directory
   sys.load_dir(cur_path, show_hidden, all_entries)
-  build_view_entries(all_entries, search_query, sort_col, sort_desc, view_entries)
+  build_view_entries(all_entries, search_query, sort_col, sort_desc, is_ar, view_entries)
 
-  # Optional initial selection (for deterministic screenshots or direct focus)
   if init_select_env.byteLength > 0:
     var si = 0
     while si < view_entries.length:
-      if view_entries[si].name == init_select_env:
+      if view_entries[si].name == init_select_env or view_entries[si].ext == init_select_env:
         sel_path = view_entries[si].path
         break
       si = si + 1
-  else if view_entries.length > 0 and view_mode != 2:
-    # Auto-select first readable file for rich initial Preview Pane
+  if sel_path.byteLength == 0 and view_entries.length > 0 and view_mode != 2:
     var fi = 0
     while fi < view_entries.length:
       if not view_entries[fi].is_dir:
@@ -794,7 +959,6 @@ main() -> int:
   var frames_rendered = 0
   var saved_bmp = false
 
-  # Reusable scratch buffers for UI callbacks
   var bc_labels: List<String> = []
   var bc_fulls: List<String> = []
   var act_nav: List<String> = []
@@ -816,9 +980,7 @@ main() -> int:
     if sys.has_input_event():
       need_redraw = true
 
-    # =====================================================================
-    # Keyboard Handling
-    # =====================================================================
+    # Keyboard handling
     var key = sys.poll_key()
     while key > 0:
       need_redraw = true
@@ -830,24 +992,24 @@ main() -> int:
             if modal_mode == 1:
               new_p = sys.join_path(cur_path, modal_input)
               if sys.mkdir(new_p):
-                toast_msg = "Created folder '" + modal_input + "'"
+                toast_msg = if is_ar: "تم إنشاء المجلد: " + modal_input else: "Created folder '" + modal_input + "'"
                 sys.load_dir(cur_path, show_hidden, all_entries)
-                build_view_entries(all_entries, search_query, sort_col, sort_desc, view_entries)
+                build_view_entries(all_entries, search_query, sort_col, sort_desc, is_ar, view_entries)
                 sel_path = new_p
                 preview_loaded_for = ""
               else:
-                toast_msg = "Could not create folder '" + modal_input + "'"
+                toast_msg = if is_ar: "تعذر إنشاء المجلد" else: "Could not create folder"
               toast_until_ms = now_ms + 3000
             else if modal_mode == 2 and sel_path.byteLength > 0:
               new_p2 = sys.join_path(sys.parent_path(sel_path), modal_input)
               if sys.rename_item(sel_path, new_p2):
-                toast_msg = "Renamed to '" + modal_input + "'"
+                toast_msg = if is_ar: "تمت إعادة التسمية: " + modal_input else: "Renamed to '" + modal_input + "'"
                 sys.load_dir(cur_path, show_hidden, all_entries)
-                build_view_entries(all_entries, search_query, sort_col, sort_desc, view_entries)
+                build_view_entries(all_entries, search_query, sort_col, sort_desc, is_ar, view_entries)
                 sel_path = new_p2
                 preview_loaded_for = ""
               else:
-                toast_msg = "Rename failed"
+                toast_msg = if is_ar: "فشلت إعادة التسمية" else: "Rename failed"
               toast_until_ms = now_ms + 3000
           modal_mode = 0
         else if key == 8:
@@ -873,10 +1035,10 @@ main() -> int:
             sel_path = ""
             preview_loaded_for = ""
             sys.load_dir(cur_path, show_hidden, all_entries)
-            build_view_entries(all_entries, search_query, sort_col, sort_desc, view_entries)
-            tabs[active_tab] = sys.ExplorerTab(ui.basename_of(cur_path), cur_path, view_mode, 0)
+            build_view_entries(all_entries, search_query, sort_col, sort_desc, is_ar, view_entries)
+            tabs[active_tab] = sys.ExplorerTab(tab_title_for(is_ar, view_mode, cur_path), cur_path, view_mode, 0)
           else:
-            toast_msg = "Path not found: " + addr_text
+            toast_msg = if is_ar: "المسار غير موجود" else: "Path not found: " + addr_text
             toast_until_ms = now_ms + 3000
         else if key == 8:
           if addr_text.byteLength > 0:
@@ -889,27 +1051,34 @@ main() -> int:
           if search_query.byteLength > 0:
             search_query = ""
             scroll_pos = 0
-            build_view_entries(all_entries, search_query, sort_col, sort_desc, view_entries)
+            build_view_entries(all_entries, search_query, sort_col, sort_desc, is_ar, view_entries)
         else if key == 13:
           search_focused = false
         else if key == 8:
           if search_query.byteLength > 0:
             search_query = search_query.slice(0, search_query.byteLength - 1)
             scroll_pos = 0
-            build_view_entries(all_entries, search_query, sort_col, sort_desc, view_entries)
+            build_view_entries(all_entries, search_query, sort_col, sort_desc, is_ar, view_entries)
         else if key >= 32 and key <= 126 and search_query.byteLength < 48:
           search_query = search_query + chr(key)
           scroll_pos = 0
-          build_view_entries(all_entries, search_query, sort_col, sort_desc, view_entries)
+          build_view_entries(all_entries, search_query, sort_col, sort_desc, is_ar, view_entries)
       else:
-        if key == 47: # '/' -> focus search
+        if key == 47:
           search_focused = true
+        else if key == 108 or key == 76: # 'l'/'L' toggles Arabic <-> English live
+          is_ar = not is_ar
+          var ti_u = 0
+          while ti_u < tabs.length:
+            tb = tabs[ti_u]
+            tabs[ti_u] = sys.ExplorerTab(tab_title_for(is_ar, tb.view_mode, tb.path), tb.path, tb.view_mode, tb.scroll_pos)
+            ti_u = ti_u + 1
         else if key == 27:
           if search_query.byteLength > 0:
             search_query = ""
             scroll_pos = 0
-            build_view_entries(all_entries, search_query, sort_col, sort_desc, view_entries)
-        else if key == 8 and view_mode != 2: # Backspace -> up folder
+            build_view_entries(all_entries, search_query, sort_col, sort_desc, is_ar, view_entries)
+        else if key == 8 and view_mode != 2:
           par = sys.parent_path(cur_path)
           if par != cur_path and sys.path_is_dir(par):
             back_stack.add(cur_path)
@@ -919,37 +1088,33 @@ main() -> int:
             sel_path = ""
             preview_loaded_for = ""
             sys.load_dir(cur_path, show_hidden, all_entries)
-            build_view_entries(all_entries, search_query, sort_col, sort_desc, view_entries)
-            tabs[active_tab] = sys.ExplorerTab(ui.basename_of(cur_path), cur_path, view_mode, 0)
-        else if key == 1011: # F5 refresh
+            build_view_entries(all_entries, search_query, sort_col, sort_desc, is_ar, view_entries)
+            tabs[active_tab] = sys.ExplorerTab(tab_title_for(is_ar, view_mode, cur_path), cur_path, view_mode, 0)
+        else if key == 1011:
           sys.load_drives(drives)
           sys.load_dir(cur_path, show_hidden, all_entries)
-          build_view_entries(all_entries, search_query, sort_col, sort_desc, view_entries)
+          build_view_entries(all_entries, search_query, sort_col, sort_desc, is_ar, view_entries)
           preview_loaded_for = ""
-          toast_msg = "Refreshed"
-          toast_until_ms = now_ms + 1800
-        else if key == 1010 and sel_path.byteLength > 0: # F2 rename
+        else if key == 1010 and sel_path.byteLength > 0:
           sidx = find_entry_idx(view_entries, sel_path)
           if sidx >= 0:
             modal_mode = 2
             modal_input = view_entries[sidx].name
-        else if key == 1012 and sel_path.byteLength > 0: # Delete
+        else if key == 1012 and sel_path.byteLength > 0:
           modal_mode = 3
-        else if key == 1001 and view_entries.length > 0: # Up arrow
+        else if key == 1001 and view_entries.length > 0:
           sidx = find_entry_idx(view_entries, sel_path)
           if sidx > 0:
             sel_path = view_entries[sidx - 1].path
-            if sidx - 1 < scroll_pos:
-              scroll_pos = sidx - 1
           else:
             sel_path = view_entries[0].path
-        else if key == 1002 and view_entries.length > 0: # Down arrow
+        else if key == 1002 and view_entries.length > 0:
           sidx = find_entry_idx(view_entries, sel_path)
           if sidx < 0:
             sel_path = view_entries[0].path
           else if sidx + 1 < view_entries.length:
             sel_path = view_entries[sidx + 1].path
-        else if key == 13 and sel_path.byteLength > 0: # Enter -> open selected
+        else if key == 13 and sel_path.byteLength > 0:
           sidx = find_entry_idx(view_entries, sel_path)
           if sidx >= 0:
             se = view_entries[sidx]
@@ -961,13 +1126,12 @@ main() -> int:
               sel_path = ""
               preview_loaded_for = ""
               sys.load_dir(cur_path, show_hidden, all_entries)
-              build_view_entries(all_entries, search_query, sort_col, sort_desc, view_entries)
-              tabs[active_tab] = sys.ExplorerTab(ui.basename_of(cur_path), cur_path, view_mode, 0)
+              build_view_entries(all_entries, search_query, sort_col, sort_desc, is_ar, view_entries)
+              tabs[active_tab] = sys.ExplorerTab(tab_title_for(is_ar, view_mode, cur_path), cur_path, view_mode, 0)
             else:
               sys.open_item(se.path)
       key = sys.poll_key()
 
-    # Mouse wheel scrolling
     wd = sys.wheel_delta()
     if wd != 0 and modal_mode == 0:
       scroll_pos = scroll_pos - wd * 3
@@ -975,7 +1139,6 @@ main() -> int:
         scroll_pos = 0
       need_redraw = true
 
-    # Refresh preview cache when selection changes
     sel_idx = find_entry_idx(view_entries, sel_path)
     if sel_idx >= 0 and view_mode != 2:
       cur_sel = view_entries[sel_idx]
@@ -1001,12 +1164,15 @@ main() -> int:
       sys.clear(ui.COL_BG)
 
       # =====================================================================
-      # 1. Windows 11 Tab Bar (y = 0..40)
+      # 1. Tab Bar (LTR Left->Right / Arabic RTL Right->Left)
       # =====================================================================
       sys.rect(0, 0, WIN_W, TABBAR_H, ui.COL_TABBAR)
-      ui.draw_app_icon(14, 10)
+      if is_ar:
+        ui.draw_app_icon(WIN_W - 34, 10)
+      else:
+        ui.draw_app_icon(14, 10)
 
-      var tx = 44
+      var tx = if is_ar: WIN_W - 44 - 196 else: 44
       var ti = 0
       var tab_to_close = -1
       while ti < tabs.length:
@@ -1021,16 +1187,21 @@ main() -> int:
         else if t_hov:
           sys.rrect(tx, 8, tw, TABBAR_H - 12, 6, 0x222228)
 
-        if t.view_mode == 2:
-          ui.draw_pc_icon(tx + 10, 13, if is_act: ui.COL_ACCENT else: ui.COL_TEXT_SUB)
+        if is_ar:
+          if t.view_mode == 2:
+            ui.draw_pc_icon(tx + tw - 26, 13, if is_act: ui.COL_ACCENT else: ui.COL_TEXT_SUB)
+          else:
+            ui.draw_folder_small(tx + tw - 26, 12)
+          ui.draw_text_right(tx + tw - 34, 13, ui.truncate_text(t.title, tw - 62, 1), if is_act: ui.COL_TEXT else: ui.COL_TEXT_SUB, 1, false)
         else:
-          ui.draw_folder_small(tx + 10, 12)
+          if t.view_mode == 2:
+            ui.draw_pc_icon(tx + 10, 13, if is_act: ui.COL_ACCENT else: ui.COL_TEXT_SUB)
+          else:
+            ui.draw_folder_small(tx + 10, 12)
+          sys.text(tx + 34, 13, ui.truncate_text(t.title, tw - 62, 1), if is_act: ui.COL_TEXT else: ui.COL_TEXT_SUB, 1)
 
-        sys.text(tx + 34, 13, ui.truncate_text(t.title, tw - 62, 1), if is_act: ui.COL_TEXT else: ui.COL_TEXT_SUB, 1)
-
-        # Close tab 'x' button (when > 1 tab)
         if tabs.length > 1:
-          cx_btn = tx + tw - 24
+          cx_btn = if is_ar: tx + 6 else: tx + tw - 24
           c_hov = ui.hit(mx, my, cx_btn, 11, 18, 18)
           if c_hov:
             sys.rrect(cx_btn, 11, 18, 18, 4, 0x3A3A44)
@@ -1038,8 +1209,7 @@ main() -> int:
           if bg_click and c_hov:
             tab_to_close = ti
           else if bg_click and t_hov and not is_act:
-            # Save current tab and switch
-            tabs[active_tab] = sys.ExplorerTab(if view_mode == 2: "This PC" else: ui.basename_of(cur_path), cur_path, view_mode, scroll_pos)
+            tabs[active_tab] = sys.ExplorerTab(tab_title_for(is_ar, view_mode, cur_path), cur_path, view_mode, scroll_pos)
             active_tab = ti
             cur_path = t.path
             view_mode = t.view_mode
@@ -1048,13 +1218,10 @@ main() -> int:
             sel_path = ""
             preview_loaded_for = ""
             sys.load_dir(cur_path, show_hidden, all_entries)
-            build_view_entries(all_entries, search_query, sort_col, sort_desc, view_entries)
+            build_view_entries(all_entries, search_query, sort_col, sort_desc, is_ar, view_entries)
             need_redraw = true
-        else if bg_click and t_hov and not is_act:
-          active_tab = ti
-          need_redraw = true
 
-        tx = tx + tw + 4
+        tx = if is_ar: tx - (tw + 4) else: tx + tw + 4
         ti = ti + 1
 
       if tab_to_close >= 0 and tabs.length > 1:
@@ -1074,38 +1241,42 @@ main() -> int:
         sel_path = ""
         preview_loaded_for = ""
         sys.load_dir(cur_path, show_hidden, all_entries)
-        build_view_entries(all_entries, search_query, sort_col, sort_desc, view_entries)
+        build_view_entries(all_entries, search_query, sort_col, sort_desc, is_ar, view_entries)
         need_redraw = true
 
-      # '+' New Tab button
       if tabs.length < 4:
-        plus_hov = ui.hit(mx, my, tx + 2, 8, 28, 26)
+        plus_x = if is_ar: tx + 168 else: tx + 2
+        plus_hov = ui.hit(mx, my, plus_x, 8, 28, 26)
         if plus_hov:
-          sys.rrect(tx + 2, 8, 28, 26, 5, ui.COL_HOVER)
-        sys.text_bold(tx + 12, 12, "+", ui.COL_TEXT, 1)
+          sys.rrect(plus_x, 8, 28, 26, 5, ui.COL_HOVER)
+        sys.text_bold(plus_x + 10, 12, "+", ui.COL_TEXT, 1)
         if bg_click and plus_hov:
-          tabs[active_tab] = sys.ExplorerTab(if view_mode == 2: "This PC" else: ui.basename_of(cur_path), cur_path, view_mode, scroll_pos)
-          tabs.add(sys.ExplorerTab("This PC", cur_path, 2, 0))
+          tabs[active_tab] = sys.ExplorerTab(tab_title_for(is_ar, view_mode, cur_path), cur_path, view_mode, scroll_pos)
+          tabs.add(sys.ExplorerTab(i18n.tr(is_ar, "this_pc"), cur_path, 2, 0))
           active_tab = tabs.length - 1
           view_mode = 2
           scroll_pos = 0
           sel_path = ""
           need_redraw = true
 
-      # Right side: Live Self-Footprint Telemetry Badge
+      # Live Self Telemetry Pill (Left in RTL, Right in LTR)
       rss_s = ui.fmt_kb_mb(sys.self_rss_kb())
       cpu_s = ui.fmt_tenths(sys.self_cpu_tenths()) + "%"
       boot_s = "{sys.startup_ms()} ms"
-      pill_txt = "Self: " + rss_s + "  |  CPU " + cpu_s + "  |  Boot " + boot_s
+      pill_txt = i18n.tr(is_ar, "self_lbl") + ": " + rss_s + "  |  " + i18n.tr(is_ar, "cpu_lbl") + " " + cpu_s + "  |  " + i18n.tr(is_ar, "boot_lbl") + " " + boot_s
       pill_w = sys.text_width(pill_txt, 0) + 34
-      pill_x = WIN_W - pill_w - 14
+      pill_x = if is_ar: 14 else: WIN_W - pill_w - 14
       sys.rrect(pill_x, 8, pill_w, 24, 6, 0x1D2832)
       sys.rrect_outline(pill_x, 8, pill_w, 24, 6, 0x2F5670)
-      sys.circle_a(pill_x + 12, 20, 4, ui.COL_OK, 255)
-      sys.text(pill_x + 22, 13, pill_txt, ui.COL_ACCENT, 0)
+      if is_ar:
+        sys.circle_a(pill_x + pill_w - 12, 20, 4, ui.COL_OK, 255)
+        ui.draw_text_right(pill_x + pill_w - 22, 13, pill_txt, ui.COL_ACCENT, 0, false)
+      else:
+        sys.circle_a(pill_x + 12, 20, 4, ui.COL_OK, 255)
+        sys.text(pill_x + 22, 13, pill_txt, ui.COL_ACCENT, 0)
 
       # =====================================================================
-      # 2. Navigation, Breadcrumb Address Bar & Search (y = 40..84)
+      # 2. Navigation Bar, Breadcrumb Address Bar & Search
       # =====================================================================
       sys.rect(0, TABBAR_H, WIN_W, NAVBAR_H, ui.COL_NAVBAR)
       sys.rect(0, TABBAR_H + NAVBAR_H - 1, WIN_W, 1, ui.COL_BORDER)
@@ -1116,11 +1287,18 @@ main() -> int:
       par_path = sys.parent_path(cur_path)
       can_up = view_mode != 2 and par_path != cur_path
 
-      # Back
-      b_hov = can_back and ui.hit(mx, my, 12, ny, 32, 30)
+      bx_back = if is_ar: WIN_W - 44 else: 12
+      bx_fwd  = if is_ar: WIN_W - 78 else: 46
+      bx_up   = if is_ar: WIN_W - 112 else: 80
+      bx_ref  = if is_ar: WIN_W - 146 else: 114
+
+      b_hov = can_back and ui.hit(mx, my, bx_back, ny, 32, 30)
       if b_hov:
-        sys.rrect(12, ny, 32, 30, 5, ui.COL_HOVER)
-      ui.draw_arrow_left(21, ny + 8, if can_back: ui.COL_TEXT else: ui.COL_TEXT_MUTED)
+        sys.rrect(bx_back, ny, 32, 30, 5, ui.COL_HOVER)
+      if is_ar:
+        ui.draw_arrow_right(bx_back + 9, ny + 8, if can_back: ui.COL_TEXT else: ui.COL_TEXT_MUTED)
+      else:
+        ui.draw_arrow_left(bx_back + 9, ny + 8, if can_back: ui.COL_TEXT else: ui.COL_TEXT_MUTED)
       if bg_click and b_hov:
         fwd_stack.add(cur_path)
         prev_p = back_stack[back_stack.length - 1]
@@ -1136,15 +1314,17 @@ main() -> int:
         sel_path = ""
         preview_loaded_for = ""
         sys.load_dir(cur_path, show_hidden, all_entries)
-        build_view_entries(all_entries, search_query, sort_col, sort_desc, view_entries)
-        tabs[active_tab] = sys.ExplorerTab(ui.basename_of(cur_path), cur_path, view_mode, 0)
+        build_view_entries(all_entries, search_query, sort_col, sort_desc, is_ar, view_entries)
+        tabs[active_tab] = sys.ExplorerTab(tab_title_for(is_ar, view_mode, cur_path), cur_path, view_mode, 0)
         need_redraw = true
 
-      # Forward
-      f_hov = can_fwd and ui.hit(mx, my, 46, ny, 32, 30)
+      f_hov = can_fwd and ui.hit(mx, my, bx_fwd, ny, 32, 30)
       if f_hov:
-        sys.rrect(46, ny, 32, 30, 5, ui.COL_HOVER)
-      ui.draw_arrow_right(55, ny + 8, if can_fwd: ui.COL_TEXT else: ui.COL_TEXT_MUTED)
+        sys.rrect(bx_fwd, ny, 32, 30, 5, ui.COL_HOVER)
+      if is_ar:
+        ui.draw_arrow_left(bx_fwd + 9, ny + 8, if can_fwd: ui.COL_TEXT else: ui.COL_TEXT_MUTED)
+      else:
+        ui.draw_arrow_right(bx_fwd + 9, ny + 8, if can_fwd: ui.COL_TEXT else: ui.COL_TEXT_MUTED)
       if bg_click and f_hov:
         back_stack.add(cur_path)
         next_p = fwd_stack[fwd_stack.length - 1]
@@ -1160,15 +1340,14 @@ main() -> int:
         sel_path = ""
         preview_loaded_for = ""
         sys.load_dir(cur_path, show_hidden, all_entries)
-        build_view_entries(all_entries, search_query, sort_col, sort_desc, view_entries)
-        tabs[active_tab] = sys.ExplorerTab(ui.basename_of(cur_path), cur_path, view_mode, 0)
+        build_view_entries(all_entries, search_query, sort_col, sort_desc, is_ar, view_entries)
+        tabs[active_tab] = sys.ExplorerTab(tab_title_for(is_ar, view_mode, cur_path), cur_path, view_mode, 0)
         need_redraw = true
 
-      # Up
-      u_hov = can_up and ui.hit(mx, my, 80, ny, 32, 30)
+      u_hov = can_up and ui.hit(mx, my, bx_up, ny, 32, 30)
       if u_hov:
-        sys.rrect(80, ny, 32, 30, 5, ui.COL_HOVER)
-      ui.draw_arrow_up(89, ny + 8, if can_up: ui.COL_TEXT else: ui.COL_TEXT_MUTED)
+        sys.rrect(bx_up, ny, 32, 30, 5, ui.COL_HOVER)
+      ui.draw_arrow_up(bx_up + 9, ny + 8, if can_up: ui.COL_TEXT else: ui.COL_TEXT_MUTED)
       if bg_click and u_hov:
         back_stack.add(cur_path)
         fwd_stack.clear()
@@ -1177,27 +1356,27 @@ main() -> int:
         sel_path = ""
         preview_loaded_for = ""
         sys.load_dir(cur_path, show_hidden, all_entries)
-        build_view_entries(all_entries, search_query, sort_col, sort_desc, view_entries)
-        tabs[active_tab] = sys.ExplorerTab(ui.basename_of(cur_path), cur_path, view_mode, 0)
+        build_view_entries(all_entries, search_query, sort_col, sort_desc, is_ar, view_entries)
+        tabs[active_tab] = sys.ExplorerTab(tab_title_for(is_ar, view_mode, cur_path), cur_path, view_mode, 0)
         need_redraw = true
 
-      # Refresh
-      r_hov = ui.hit(mx, my, 114, ny, 32, 30)
+      r_hov = ui.hit(mx, my, bx_ref, ny, 32, 30)
       if r_hov:
-        sys.rrect(114, ny, 32, 30, 5, ui.COL_HOVER)
-      ui.draw_refresh_icon(123, ny + 8, ui.COL_TEXT)
+        sys.rrect(bx_ref, ny, 32, 30, 5, ui.COL_HOVER)
+      ui.draw_refresh_icon(bx_ref + 9, ny + 8, ui.COL_TEXT)
       if bg_click and r_hov:
         sys.load_drives(drives)
         sys.load_dir(cur_path, show_hidden, all_entries)
-        build_view_entries(all_entries, search_query, sort_col, sort_desc, view_entries)
+        build_view_entries(all_entries, search_query, sort_col, sort_desc, is_ar, view_entries)
         preview_loaded_for = ""
-        toast_msg = "Refreshed"
-        toast_until_ms = now_ms + 1800
         need_redraw = true
 
-      # Breadcrumb / Editable Address Bar
-      addr_x = 156
+      # Address Bar & Search Box coordinates (swapped cleanly in RTL!)
+      addr_x = if is_ar: 312 else: 156
       addr_w = 812
+      sx = if is_ar: 14 else: 978
+      sw = 288
+
       sys.rrect(addr_x, ny, addr_w, 30, 6, ui.COL_INPUT)
       sys.rrect_outline(addr_x, ny, addr_w, 30, 6, if addr_editing: ui.COL_ACCENT else: ui.COL_BORDER_LIGHT)
 
@@ -1207,14 +1386,67 @@ main() -> int:
         sys.clip_reset()
       else:
         sys.clip_set(addr_x + 6, ny, addr_w - 12, 30)
-        var bx = addr_x + 10
         if view_mode == 2:
-          ui.draw_pc_icon(bx, ny + 7, ui.COL_ACCENT)
-          sys.text_bold(bx + 22, ny + 7, "This PC", ui.COL_TEXT, 1)
+          if is_ar:
+            ui.draw_pc_icon(addr_x + addr_w - 28, ny + 7, ui.COL_ACCENT)
+            ui.draw_text_right(addr_x + addr_w - 36, ny + 7, i18n.tr(true, "this_pc"), ui.COL_TEXT, 1, true)
+          else:
+            ui.draw_pc_icon(addr_x + 10, ny + 7, ui.COL_ACCENT)
+            sys.text_bold(addr_x + 32, ny + 7, i18n.tr(false, "this_pc"), ui.COL_TEXT, 1)
+        else if is_ar:
+          # Right-to-left interactive breadcrumbs
+          var rbx = addr_x + addr_w - 10
+          ui.draw_folder_small(rbx - 18, ny + 6)
+          rbx = rbx - 24
+          pc_lbl2 = i18n.tr(true, "this_pc")
+          pc_cw = sys.text_width(pc_lbl2, 1) + 12
+          pc_ch = ui.hit(mx, my, rbx - pc_cw, ny + 3, pc_cw, 24)
+          if pc_ch:
+            sys.rrect(rbx - pc_cw, ny + 3, pc_cw, 24, 4, ui.COL_HOVER)
+          ui.draw_text_right(rbx - 6, ny + 7, pc_lbl2, ui.COL_TEXT_SUB, 1, false)
+          if bg_click and pc_ch:
+            view_mode = 2
+            tabs[active_tab] = sys.ExplorerTab(i18n.tr(true, "this_pc"), cur_path, 2, 0)
+            need_redraw = true
+          rbx = rbx - pc_cw - 2
+
+          split_breadcrumbs(cur_path, bc_labels, bc_fulls)
+          var bi_r = 0
+          var bc_clicked_r = false
+          while bi_r < bc_labels.length and rbx > addr_x + 24:
+            ui.draw_text_right(rbx, ny + 8, "<", ui.COL_TEXT_MUTED, 0, false)
+            rbx = rbx - 12
+            seg_lbl_r = bc_labels[bi_r]
+            seg_w_r = sys.text_width(seg_lbl_r, 1) + 12
+            seg_hov_r = ui.hit(mx, my, rbx - seg_w_r, ny + 3, seg_w_r, 24)
+            if seg_hov_r:
+              sys.rrect(rbx - seg_w_r, ny + 3, seg_w_r, 24, 4, ui.COL_HOVER)
+            is_last_r = bi_r == bc_labels.length - 1
+            ui.draw_text_right(rbx - 6, ny + 7, seg_lbl_r, if is_last_r: ui.COL_TEXT else: ui.COL_TEXT_SUB, 1, is_last_r)
+            if bg_click and seg_hov_r and not is_last_r:
+              back_stack.add(cur_path)
+              fwd_stack.clear()
+              cur_path = bc_fulls[bi_r]
+              scroll_pos = 0
+              sel_path = ""
+              preview_loaded_for = ""
+              sys.load_dir(cur_path, show_hidden, all_entries)
+              build_view_entries(all_entries, search_query, sort_col, sort_desc, is_ar, view_entries)
+              tabs[active_tab] = sys.ExplorerTab(tab_title_for(is_ar, view_mode, cur_path), cur_path, view_mode, 0)
+              bc_clicked_r = true
+              need_redraw = true
+            rbx = rbx - seg_w_r - 2
+            bi_r = bi_r + 1
+
+          if bg_click and not bc_clicked_r and ui.hit(mx, my, addr_x, ny, rbx - addr_x, 30):
+            addr_editing = true
+            addr_text = cur_path
+            search_focused = false
+            need_redraw = true
         else:
+          var bx = addr_x + 10
           ui.draw_folder_small(bx, ny + 6)
           bx = bx + 24
-          # This PC root chip
           pc_chip_w = sys.text_width("This PC", 1) + 12
           pc_chip_hov = ui.hit(mx, my, bx, ny + 3, pc_chip_w, 24)
           if pc_chip_hov:
@@ -1250,14 +1482,13 @@ main() -> int:
               sel_path = ""
               preview_loaded_for = ""
               sys.load_dir(cur_path, show_hidden, all_entries)
-              build_view_entries(all_entries, search_query, sort_col, sort_desc, view_entries)
-              tabs[active_tab] = sys.ExplorerTab(ui.basename_of(cur_path), cur_path, view_mode, 0)
+              build_view_entries(all_entries, search_query, sort_col, sort_desc, is_ar, view_entries)
+              tabs[active_tab] = sys.ExplorerTab(tab_title_for(is_ar, view_mode, cur_path), cur_path, view_mode, 0)
               bc_clicked = true
               need_redraw = true
             bx = bx + seg_w + 2
             bi2 = bi2 + 1
 
-          # Clicking empty right side of address bar enters edit mode
           if bg_click and not bc_clicked and ui.hit(mx, my, bx, ny, addr_x + addr_w - bx, 30):
             addr_editing = true
             addr_text = cur_path
@@ -1266,17 +1497,24 @@ main() -> int:
         sys.clip_reset()
 
       # Search Box
-      sx = 978
-      sw = WIN_W - sx - 14
       sys.rrect(sx, ny, sw, 30, 6, ui.COL_INPUT)
       sys.rrect_outline(sx, ny, sw, 30, 6, if search_focused: ui.COL_ACCENT else: ui.COL_BORDER_LIGHT)
-      ui.draw_search_icon(sx + 10, ny + 8, if search_focused: ui.COL_ACCENT else: ui.COL_TEXT_MUTED)
-      if search_query.byteLength > 0 or search_focused:
-        qdisp = if search_focused: search_query + "|" else: search_query
-        sys.text(sx + 30, ny + 7, ui.truncate_text(qdisp, sw - 56, 1), ui.COL_TEXT, 1)
+      if is_ar:
+        ui.draw_search_icon(sx + sw - 24, ny + 8, if search_focused: ui.COL_ACCENT else: ui.COL_TEXT_MUTED)
+        if search_query.byteLength > 0 or search_focused:
+          qdisp_a = if search_focused: search_query + "|" else: search_query
+          ui.draw_text_right(sx + sw - 32, ny + 7, ui.truncate_text(qdisp_a, sw - 46, 1), ui.COL_TEXT, 1, false)
+        else:
+          ph_a = i18n.tr(true, "search") + " " + ui.truncate_text(tab_title_for(true, view_mode, cur_path), sw - 96, 1)
+          ui.draw_text_right(sx + sw - 32, ny + 7, ph_a, ui.COL_TEXT_MUTED, 1, false)
       else:
-        ph_s = "Search " + ui.truncate_text(if view_mode == 2: "This PC" else: ui.basename_of(cur_path), sw - 86, 1)
-        sys.text(sx + 30, ny + 7, ph_s, ui.COL_TEXT_MUTED, 1)
+        ui.draw_search_icon(sx + 10, ny + 8, if search_focused: ui.COL_ACCENT else: ui.COL_TEXT_MUTED)
+        if search_query.byteLength > 0 or search_focused:
+          qdisp = if search_focused: search_query + "|" else: search_query
+          sys.text(sx + 30, ny + 7, ui.truncate_text(qdisp, sw - 46, 1), ui.COL_TEXT, 1)
+        else:
+          ph_s = i18n.tr(false, "search") + " " + ui.truncate_text(tab_title_for(false, view_mode, cur_path), sw - 86, 1)
+          sys.text(sx + 30, ny + 7, ph_s, ui.COL_TEXT_MUTED, 1)
 
       if bg_click and ui.hit(mx, my, sx, ny, sw, 30):
         search_focused = true
@@ -1289,7 +1527,7 @@ main() -> int:
           need_redraw = true
 
       # =====================================================================
-      # 3. Windows 11 Command Toolbar (y = 84..128)
+      # 3. Command Toolbar (Mirrored Right-to-Left in Arabic!)
       # =====================================================================
       cmd_y = TABBAR_H + NAVBAR_H
       sys.rect(0, cmd_y, WIN_W, CMDBAR_H, ui.COL_TOOLBAR)
@@ -1299,32 +1537,46 @@ main() -> int:
       has_sel = sel_idx >= 0 and view_mode != 2
       can_paste = clip_mode != 0 and clip_path.byteLength > 0 and view_mode != 2
 
-      # + New folder
-      if ui.draw_cmd_btn(14, cy_btn, 108, 30, "+ New folder", mx, my, view_mode != 2, false, false) and bg_click:
+      # Compute button x positions depending on direction
+      x_new   = if is_ar: WIN_W - 122 else: 14
+      x_sep1  = if is_ar: WIN_W - 130 else: 130
+      x_cut   = if is_ar: WIN_W - 196 else: 139
+      x_copy  = if is_ar: WIN_W - 264 else: 201
+      x_paste = if is_ar: WIN_W - 336 else: 269
+      x_ren   = if is_ar: WIN_W - 416 else: 341
+      x_del   = if is_ar: WIN_W - 492 else: 421
+      x_sep2  = if is_ar: WIN_W - 501 else: 501
+      x_sort  = if is_ar: WIN_W - 631 else: 510
+      x_view  = if is_ar: WIN_W - 755 else: 638
+      x_hid   = if is_ar: WIN_W - 849 else: 762
+      x_prop  = if is_ar: WIN_W - 947 else: 856
+      x_lang  = if is_ar: 132 else: WIN_W - 216
+      x_prev  = if is_ar: 14 else: WIN_W - 126
+
+      if ui.draw_cmd_btn(x_new, cy_btn, 108, 30, i18n.tr(is_ar, "new_folder"), mx, my, view_mode != 2, false, false) and bg_click:
         modal_mode = 1
-        modal_input = "New folder"
+        modal_input = if is_ar: "مجلد_جديد" else: "New folder"
         need_redraw = true
 
-      sys.rect(130, cy_btn + 5, 1, 20, ui.COL_BORDER_LIGHT)
+      sys.rect(x_sep1, cy_btn + 5, 1, 20, ui.COL_BORDER_LIGHT)
 
-      # Cut / Copy / Paste / Rename / Delete
-      if ui.draw_cmd_btn(139, cy_btn, 58, 30, "Cut", mx, my, has_sel, clip_mode == 2 and clip_path == sel_path, false) and bg_click:
+      if ui.draw_cmd_btn(x_cut, cy_btn, 58, 30, i18n.tr(is_ar, "cut"), mx, my, has_sel, clip_mode == 2 and clip_path == sel_path, false) and bg_click:
         clip_mode = 2
         clip_path = view_entries[sel_idx].path
         clip_name = view_entries[sel_idx].name
-        toast_msg = "Ready to move: " + clip_name
+        toast_msg = (if is_ar: "جاهز للنقل: " else: "Ready to move: ") + clip_name
         toast_until_ms = now_ms + 3000
         need_redraw = true
 
-      if ui.draw_cmd_btn(201, cy_btn, 64, 30, "Copy", mx, my, has_sel, clip_mode == 1 and clip_path == sel_path, false) and bg_click:
+      if ui.draw_cmd_btn(x_copy, cy_btn, 64, 30, i18n.tr(is_ar, "copy"), mx, my, has_sel, clip_mode == 1 and clip_path == sel_path, false) and bg_click:
         clip_mode = 1
         clip_path = view_entries[sel_idx].path
         clip_name = view_entries[sel_idx].name
-        toast_msg = "Copied: " + clip_name
+        toast_msg = (if is_ar: "تم النسخ: " else: "Copied: ") + clip_name
         toast_until_ms = now_ms + 3000
         need_redraw = true
 
-      if ui.draw_cmd_btn(269, cy_btn, 68, 30, "Paste", mx, my, can_paste, can_paste, false) and bg_click:
+      if ui.draw_cmd_btn(x_paste, cy_btn, 68, 30, i18n.tr(is_ar, "paste"), mx, my, can_paste, can_paste, false) and bg_click:
         var dst = sys.join_path(cur_path, clip_name)
         if dst == clip_path and clip_mode == 1:
           dst = sys.join_path(cur_path, "Copy of " + clip_name)
@@ -1337,70 +1589,88 @@ main() -> int:
             clip_mode = 0
             clip_path = ""
         if ok_p:
-          toast_msg = "Pasted '" + ui.basename_of(dst) + "'"
+          toast_msg = (if is_ar: "تم اللصق: " else: "Pasted: ") + ui.basename_of(dst)
           sys.load_dir(cur_path, show_hidden, all_entries)
-          build_view_entries(all_entries, search_query, sort_col, sort_desc, view_entries)
+          build_view_entries(all_entries, search_query, sort_col, sort_desc, is_ar, view_entries)
           sel_path = dst
           preview_loaded_for = ""
         else:
-          toast_msg = "Paste failed"
+          toast_msg = if is_ar: "فشل اللصق" else: "Paste failed"
         toast_until_ms = now_ms + 3000
         need_redraw = true
 
-      if ui.draw_cmd_btn(341, cy_btn, 76, 30, "Rename", mx, my, has_sel, false, false) and bg_click:
+      if ui.draw_cmd_btn(x_ren, cy_btn, 76, 30, i18n.tr(is_ar, "rename"), mx, my, has_sel, false, false) and bg_click:
         modal_mode = 2
         modal_input = view_entries[sel_idx].name
         need_redraw = true
 
-      if ui.draw_cmd_btn(421, cy_btn, 72, 30, "Delete", mx, my, has_sel, false, true) and bg_click:
+      if ui.draw_cmd_btn(x_del, cy_btn, 72, 30, i18n.tr(is_ar, "delete"), mx, my, has_sel, false, true) and bg_click:
         modal_mode = 3
         need_redraw = true
 
-      sys.rect(501, cy_btn + 5, 1, 20, ui.COL_BORDER_LIGHT)
+      sys.rect(x_sep2, cy_btn + 5, 1, 20, ui.COL_BORDER_LIGHT)
 
-      # Sort button
-      if ui.draw_cmd_btn(510, cy_btn, 122, 30, sort_label(sort_col, sort_desc), mx, my, view_mode != 2, false, false) and bg_click:
+      if ui.draw_cmd_btn(x_sort, cy_btn, 122, 30, sort_label(is_ar, sort_col, sort_desc), mx, my, view_mode != 2, false, false) and bg_click:
         sort_col = (sort_col + 1) % 4
         scroll_pos = 0
-        build_view_entries(all_entries, search_query, sort_col, sort_desc, view_entries)
+        build_view_entries(all_entries, search_query, sort_col, sort_desc, is_ar, view_entries)
         need_redraw = true
 
-      # View mode switcher
-      v_lbl = if view_mode == 0: "View: Details" else: (if view_mode == 1: "View: Icons" else: "View: This PC")
-      if ui.draw_cmd_btn(638, cy_btn, 118, 30, v_lbl, mx, my, true, false, false) and bg_click:
+      var v_lbl = ""
+      if view_mode == 0:
+        v_lbl = i18n.tr(is_ar, "view_details")
+      else if view_mode == 1:
+        v_lbl = i18n.tr(is_ar, "view_icons")
+      else:
+        v_lbl = i18n.tr(is_ar, "view_pc")
+      if ui.draw_cmd_btn(x_view, cy_btn, 118, 30, v_lbl, mx, my, true, false, false) and bg_click:
         view_mode = (view_mode + 1) % 3
         scroll_pos = 0
-        tabs[active_tab] = sys.ExplorerTab(if view_mode == 2: "This PC" else: ui.basename_of(cur_path), cur_path, view_mode, 0)
+        tabs[active_tab] = sys.ExplorerTab(tab_title_for(is_ar, view_mode, cur_path), cur_path, view_mode, 0)
         need_redraw = true
 
-      # Hidden files toggle
-      if ui.draw_cmd_btn(762, cy_btn, 88, 30, "Hidden", mx, my, view_mode != 2, show_hidden, false) and bg_click:
+      if ui.draw_cmd_btn(x_hid, cy_btn, 88, 30, i18n.tr(is_ar, "hidden"), mx, my, view_mode != 2, show_hidden, false) and bg_click:
         show_hidden = not show_hidden
         scroll_pos = 0
         sys.load_dir(cur_path, show_hidden, all_entries)
-        build_view_entries(all_entries, search_query, sort_col, sort_desc, view_entries)
+        build_view_entries(all_entries, search_query, sort_col, sort_desc, is_ar, view_entries)
         need_redraw = true
 
-      # Properties button
-      if ui.draw_cmd_btn(856, cy_btn, 92, 30, "Properties", mx, my, has_sel, false, false) and bg_click:
+      if ui.draw_cmd_btn(x_prop, cy_btn, 92, 30, i18n.tr(is_ar, "properties"), mx, my, has_sel, false, false) and bg_click:
         modal_mode = 4
         need_redraw = true
 
-      # Right-aligned Preview / Details Pane toggle
-      if ui.draw_cmd_btn(WIN_W - 122, cy_btn, 108, 30, "Preview pane", mx, my, view_mode != 2, show_preview and view_mode != 2, false) and bg_click:
+      # Live Bilingual Toggle Button (العربية <-> English)
+      if ui.draw_cmd_btn(x_lang, cy_btn, 82, 30, i18n.tr(is_ar, "lang_btn"), mx, my, true, is_ar, false) and bg_click:
+        is_ar = not is_ar
+        var ti_l = 0
+        while ti_l < tabs.length:
+          tb = tabs[ti_l]
+          tabs[ti_l] = sys.ExplorerTab(tab_title_for(is_ar, tb.view_mode, tb.path), tb.path, tb.view_mode, tb.scroll_pos)
+          ti_l = ti_l + 1
+        need_redraw = true
+
+      # Preview Pane Toggle
+      if ui.draw_cmd_btn(x_prev, cy_btn, 112, 30, i18n.tr(is_ar, "preview_pane"), mx, my, view_mode != 2, show_preview and view_mode != 2, false) and bg_click:
         show_preview = not show_preview
         need_redraw = true
 
       # =====================================================================
-      # 4. Three-Pane Body (Sidebar + Content + Optional Preview Pane)
+      # 4. Three-Pane Body (Mirrored in Arabic RTL!)
       # =====================================================================
       body_h = WIN_H - BODY_Y - STATUS_H
+      has_prev_panel = show_preview and view_mode != 2
+
+      sb_panel_x = if is_ar: WIN_W - SIDEBAR_W else: 0
+      pv_panel_x = if is_ar: 0 else: WIN_W - PREVIEW_W
+      cx = if is_ar: (if has_prev_panel: PREVIEW_W else: 0) else: SIDEBAR_W
+      cw = WIN_W - SIDEBAR_W - (if has_prev_panel: PREVIEW_W else: 0)
 
       act_nav.clear()
       act_pc.clear()
       draw_sidebar(
-        0, BODY_Y, SIDEBAR_W, body_h,
-        qa_list, drives, cur_path, view_mode,
+        sb_panel_x, BODY_Y, SIDEBAR_W, body_h,
+        is_ar, qa_list, drives, cur_path, view_mode,
         mx, my, bg_click,
         act_nav, act_pc
       )
@@ -1417,24 +1687,19 @@ main() -> int:
           sel_path = ""
           preview_loaded_for = ""
           sys.load_dir(cur_path, show_hidden, all_entries)
-          build_view_entries(all_entries, search_query, sort_col, sort_desc, view_entries)
-          tabs[active_tab] = sys.ExplorerTab(ui.basename_of(cur_path), cur_path, view_mode, 0)
+          build_view_entries(all_entries, search_query, sort_col, sort_desc, is_ar, view_entries)
+          tabs[active_tab] = sys.ExplorerTab(tab_title_for(is_ar, view_mode, cur_path), cur_path, view_mode, 0)
           need_redraw = true
       if act_pc.length > 0:
         view_mode = 2
         scroll_pos = 0
         sys.load_drives(drives)
-        tabs[active_tab] = sys.ExplorerTab("This PC", cur_path, 2, 0)
+        tabs[active_tab] = sys.ExplorerTab(i18n.tr(is_ar, "this_pc"), cur_path, 2, 0)
         need_redraw = true
-
-      # Center Content Area
-      cx = SIDEBAR_W
-      has_prev_panel = show_preview and view_mode != 2
-      cw = WIN_W - SIDEBAR_W - (if has_prev_panel: PREVIEW_W else: 0)
 
       if view_mode == 2:
         act_nav.clear()
-        draw_this_pc_view(cx, BODY_Y, cw, body_h, qa_list, drives, mx, my, bg_click, act_nav)
+        draw_this_pc_view(cx, BODY_Y, cw, body_h, is_ar, qa_list, drives, mx, my, bg_click, act_nav)
         if act_nav.length > 0:
           back_stack.add(cur_path)
           fwd_stack.clear()
@@ -1445,15 +1710,15 @@ main() -> int:
           sel_path = ""
           preview_loaded_for = ""
           sys.load_dir(cur_path, show_hidden, all_entries)
-          build_view_entries(all_entries, search_query, sort_col, sort_desc, view_entries)
-          tabs[active_tab] = sys.ExplorerTab(ui.basename_of(cur_path), cur_path, 0, 0)
+          build_view_entries(all_entries, search_query, sort_col, sort_desc, is_ar, view_entries)
+          tabs[active_tab] = sys.ExplorerTab(tab_title_for(is_ar, 0, cur_path), cur_path, 0, 0)
           need_redraw = true
       else if view_mode == 0:
         act_sort.clear()
         act_sel.clear()
         act_open.clear()
         draw_details_view(
-          cx, BODY_Y, cw, body_h,
+          cx, BODY_Y, cw, body_h, is_ar,
           view_entries, sort_col, sort_desc,
           sel_path, scroll_pos,
           mx, my, bg_click, bg_dbl,
@@ -1467,7 +1732,7 @@ main() -> int:
             sort_col = sc
             sort_desc = sc == 1 or sc == 3
           scroll_pos = 0
-          build_view_entries(all_entries, search_query, sort_col, sort_desc, view_entries)
+          build_view_entries(all_entries, search_query, sort_col, sort_desc, is_ar, view_entries)
           need_redraw = true
         if act_sel.length > 0:
           sel_path = act_sel[0]
@@ -1483,8 +1748,8 @@ main() -> int:
             sel_path = ""
             preview_loaded_for = ""
             sys.load_dir(cur_path, show_hidden, all_entries)
-            build_view_entries(all_entries, search_query, sort_col, sort_desc, view_entries)
-            tabs[active_tab] = sys.ExplorerTab(ui.basename_of(cur_path), cur_path, view_mode, 0)
+            build_view_entries(all_entries, search_query, sort_col, sort_desc, is_ar, view_entries)
+            tabs[active_tab] = sys.ExplorerTab(tab_title_for(is_ar, view_mode, cur_path), cur_path, view_mode, 0)
           else:
             sys.open_item(op)
           need_redraw = true
@@ -1492,7 +1757,7 @@ main() -> int:
         act_sel.clear()
         act_open.clear()
         draw_icons_view(
-          cx, BODY_Y, cw, body_h,
+          cx, BODY_Y, cw, body_h, is_ar,
           view_entries, sel_path, scroll_pos,
           mx, my, bg_click, bg_dbl,
           act_sel, act_open
@@ -1511,19 +1776,18 @@ main() -> int:
             sel_path = ""
             preview_loaded_for = ""
             sys.load_dir(cur_path, show_hidden, all_entries)
-            build_view_entries(all_entries, search_query, sort_col, sort_desc, view_entries)
-            tabs[active_tab] = sys.ExplorerTab(ui.basename_of(cur_path), cur_path, view_mode, 0)
+            build_view_entries(all_entries, search_query, sort_col, sort_desc, is_ar, view_entries)
+            tabs[active_tab] = sys.ExplorerTab(tab_title_for(is_ar, view_mode, cur_path), cur_path, view_mode, 0)
           else:
             sys.open_item(op2)
           need_redraw = true
 
-      # Right Preview / Details Pane
       if has_prev_panel:
         act_prev.clear()
         dummy_entry = sys.FileEntry("", "", "", false, false, 0, 0, "", "")
         cur_e = if has_sel: view_entries[sel_idx] else: dummy_entry
         draw_preview_pane(
-          WIN_W - PREVIEW_W, BODY_Y, PREVIEW_W, body_h,
+          pv_panel_x, BODY_Y, PREVIEW_W, body_h, is_ar,
           has_sel, cur_e, preview_lines, preview_folder_count,
           cur_path, view_entries.length,
           mx, my, bg_click, act_prev
@@ -1539,8 +1803,8 @@ main() -> int:
               sel_path = ""
               preview_loaded_for = ""
               sys.load_dir(cur_path, show_hidden, all_entries)
-              build_view_entries(all_entries, search_query, sort_col, sort_desc, view_entries)
-              tabs[active_tab] = sys.ExplorerTab(ui.basename_of(cur_path), cur_path, view_mode, 0)
+              build_view_entries(all_entries, search_query, sort_col, sort_desc, is_ar, view_entries)
+              tabs[active_tab] = sys.ExplorerTab(tab_title_for(is_ar, view_mode, cur_path), cur_path, view_mode, 0)
             else:
               sys.open_item(cur_e.path)
           else if pa == 2:
@@ -1551,58 +1815,77 @@ main() -> int:
           need_redraw = true
 
       # =====================================================================
-      # 5. Bottom Status Bar (y = 752..780)
+      # 5. Bottom Status Bar (Mirrored in Arabic RTL)
       # =====================================================================
       st_y = WIN_H - STATUS_H
       sys.rect(0, st_y, WIN_W, STATUS_H, ui.COL_TABBAR)
       sys.rect(0, st_y, WIN_W, 1, ui.COL_BORDER)
 
-      var st_left = ""
+      var st_info = ""
       if view_mode == 2:
-        st_left = "{drives.length} drives  |  {qa_list.length} quick folders"
+        st_info = "{drives.length} " + i18n.tr(is_ar, "drives") + "  |  {qa_list.length} " + i18n.tr(is_ar, "quick_folders")
       else:
-        st_left = "{view_entries.length} items"
+        st_info = "{view_entries.length} " + i18n.tr(is_ar, "items")
       if has_sel:
         se_st = view_entries[sel_idx]
-        st_left = st_left + "   |   1 item selected: " + se_st.name
+        st_info = st_info + "   |   " + i18n.tr(is_ar, "item_selected") + ": " + se_st.name
         if not se_st.is_dir:
-          st_left = st_left + " (" + ui.fmt_size(se_st.size) + ")"
-      if clip_mode != 0:
-        cm_s = if clip_mode == 1: "Copied" else: "Cut"
-        st_left = st_left + "   |   Clipboard (" + cm_s + "): " + clip_name
+          st_info = st_info + " (" + ui.fmt_size(se_st.size) + ")"
 
-      sys.text(14, st_y + 7, ui.truncate_text(st_left, 760, 0), ui.COL_TEXT_SUB, 0)
+      plat_s = sys.platform_name() + "  |  " + sys.font_name()
+      det_lbl = i18n.tr(is_ar, "details")
+      ico_lbl = i18n.tr(is_ar, "icons")
 
-      if toast_msg.byteLength > 0 and now_ms < toast_until_ms:
-        tw_t = sys.text_width(toast_msg, 0)
-        sys.text_bold(WIN_W - 260 - tw_t, st_y + 7, toast_msg, ui.COL_ACCENT, 0)
+      if is_ar:
+        ui.draw_text_right(WIN_W - 14, st_y + 7, ui.truncate_text(st_info, 720, 0), ui.COL_TEXT_SUB, 0, false)
+        d_hov_a = ui.hit(mx, my, 12, st_y + 4, 60, 20)
+        d_bg_a = if view_mode == 0: ui.COL_SELECT else: (if d_hov_a: ui.COL_HOVER else: 0x202026)
+        sys.rrect(12, st_y + 4, 60, 20, 4, d_bg_a)
+        dw_a = sys.text_width(det_lbl, 0)
+        sys.text(12 + (60 - dw_a) / 2, st_y + 7, det_lbl, if view_mode == 0: ui.COL_ACCENT else: ui.COL_TEXT_SUB, 0)
+        if bg_click and d_hov_a:
+          view_mode = 0
+          tabs[active_tab] = sys.ExplorerTab(tab_title_for(true, 0, cur_path), cur_path, 0, scroll_pos)
+          need_redraw = true
 
-      # Platform + quick view buttons on right of status bar
-      plat_s = sys.platform_name()
-      pw_s = sys.text_width(plat_s, 0)
-      sys.text(WIN_W - 140 - pw_s, st_y + 7, plat_s, ui.COL_TEXT_MUTED, 0)
+        i_hov_a = ui.hit(mx, my, 76, st_y + 4, 60, 20)
+        i_bg_a = if view_mode == 1: ui.COL_SELECT else: (if i_hov_a: ui.COL_HOVER else: 0x202026)
+        sys.rrect(76, st_y + 4, 60, 20, 4, i_bg_a)
+        iw_a = sys.text_width(ico_lbl, 0)
+        sys.text(76 + (60 - iw_a) / 2, st_y + 7, ico_lbl, if view_mode == 1: ui.COL_ACCENT else: ui.COL_TEXT_SUB, 0)
+        if bg_click and i_hov_a:
+          view_mode = 1
+          tabs[active_tab] = sys.ExplorerTab(tab_title_for(true, 1, cur_path), cur_path, 1, scroll_pos)
+          need_redraw = true
 
-      # Quick Details / Icons buttons
-      d_btn_hov = ui.hit(mx, my, WIN_W - 124, st_y + 4, 56, 20)
-      d_bg = if view_mode == 0: ui.COL_SELECT else: (if d_btn_hov: ui.COL_HOVER else: 0x202026)
-      sys.rrect(WIN_W - 124, st_y + 4, 56, 20, 4, d_bg)
-      sys.text(WIN_W - 114, st_y + 7, "Details", if view_mode == 0: ui.COL_ACCENT else: ui.COL_TEXT_SUB, 0)
-      if bg_click and d_btn_hov:
-        view_mode = 0
-        tabs[active_tab] = sys.ExplorerTab(ui.basename_of(cur_path), cur_path, 0, scroll_pos)
-        need_redraw = true
+        sys.text(148, st_y + 7, plat_s, ui.COL_TEXT_MUTED, 0)
+      else:
+        sys.text(14, st_y + 7, ui.truncate_text(st_info, 700, 0), ui.COL_TEXT_SUB, 0)
+        pw_s = sys.text_width(plat_s, 0)
+        sys.text(WIN_W - 144 - pw_s, st_y + 7, plat_s, ui.COL_TEXT_MUTED, 0)
 
-      i_btn_hov = ui.hit(mx, my, WIN_W - 64, st_y + 4, 52, 20)
-      i_bg = if view_mode == 1: ui.COL_SELECT else: (if i_btn_hov: ui.COL_HOVER else: 0x202026)
-      sys.rrect(WIN_W - 64, st_y + 4, 52, 20, 4, i_bg)
-      sys.text(WIN_W - 52, st_y + 7, "Icons", if view_mode == 1: ui.COL_ACCENT else: ui.COL_TEXT_SUB, 0)
-      if bg_click and i_btn_hov:
-        view_mode = 1
-        tabs[active_tab] = sys.ExplorerTab(ui.basename_of(cur_path), cur_path, 1, scroll_pos)
-        need_redraw = true
+        d_btn_hov = ui.hit(mx, my, WIN_W - 130, st_y + 4, 58, 20)
+        d_bg = if view_mode == 0: ui.COL_SELECT else: (if d_btn_hov: ui.COL_HOVER else: 0x202026)
+        sys.rrect(WIN_W - 130, st_y + 4, 58, 20, 4, d_bg)
+        dw_e = sys.text_width(det_lbl, 0)
+        sys.text(WIN_W - 130 + (58 - dw_e) / 2, st_y + 7, det_lbl, if view_mode == 0: ui.COL_ACCENT else: ui.COL_TEXT_SUB, 0)
+        if bg_click and d_btn_hov:
+          view_mode = 0
+          tabs[active_tab] = sys.ExplorerTab(tab_title_for(false, 0, cur_path), cur_path, 0, scroll_pos)
+          need_redraw = true
+
+        i_btn_hov = ui.hit(mx, my, WIN_W - 68, st_y + 4, 54, 20)
+        i_bg = if view_mode == 1: ui.COL_SELECT else: (if i_btn_hov: ui.COL_HOVER else: 0x202026)
+        sys.rrect(WIN_W - 68, st_y + 4, 54, 20, 4, i_bg)
+        iw_e = sys.text_width(ico_lbl, 0)
+        sys.text(WIN_W - 68 + (54 - iw_e) / 2, st_y + 7, ico_lbl, if view_mode == 1: ui.COL_ACCENT else: ui.COL_TEXT_SUB, 0)
+        if bg_click and i_btn_hov:
+          view_mode = 1
+          tabs[active_tab] = sys.ExplorerTab(tab_title_for(false, 1, cur_path), cur_path, 1, scroll_pos)
+          need_redraw = true
 
       # =====================================================================
-      # 6. Modal Dialogs (New Folder / Rename / Delete / Properties)
+      # 6. Modal Dialogs (Bilingual)
       # =====================================================================
       if modal_mode != 0:
         sys.rect_a(0, 0, WIN_W, WIN_H, 0x000000, 155)
@@ -1614,76 +1897,77 @@ main() -> int:
         sys.rrect_outline(mx0, my0, mw, mh, 9, if modal_mode == 3: ui.COL_DANGER else: ui.COL_ACCENT)
 
         if modal_mode == 1 or modal_mode == 2:
-          title_m = if modal_mode == 1: "Create new folder" else: "Rename item"
-          sub_m = if modal_mode == 1: "Folder will be created inside the current directory:" else: "Enter the new name for the selected item:"
-          sys.text_bold(mx0 + 22, my0 + 18, title_m, ui.COL_TEXT, 1)
-          sys.text(mx0 + 22, my0 + 44, sub_m, ui.COL_TEXT_SUB, 0)
+          title_m = if modal_mode == 1: i18n.tr(is_ar, "create_folder_title") else: i18n.tr(is_ar, "rename_title")
+          sub_m = if modal_mode == 1: i18n.tr(is_ar, "create_folder_sub") else: i18n.tr(is_ar, "rename_sub")
+          if is_ar:
+            ui.draw_text_right(mx0 + mw - 22, my0 + 18, title_m, ui.COL_TEXT, 1, true)
+            ui.draw_text_right(mx0 + mw - 22, my0 + 44, sub_m, ui.COL_TEXT_SUB, 0, false)
+          else:
+            sys.text_bold(mx0 + 22, my0 + 18, title_m, ui.COL_TEXT, 1)
+            sys.text(mx0 + 22, my0 + 44, sub_m, ui.COL_TEXT_SUB, 0)
 
           sys.rrect(mx0 + 22, my0 + 70, mw - 44, 34, 5, 0x18181C)
           sys.rrect_outline(mx0 + 22, my0 + 70, mw - 44, 34, 5, ui.COL_ACCENT)
           sys.text(mx0 + 32, my0 + 79, ui.truncate_text(modal_input + "|", mw - 66, 1), ui.COL_TEXT, 1)
 
-          ok_lbl = if modal_mode == 1: "Create" else: "Rename"
+          ok_lbl = if modal_mode == 1: i18n.tr(is_ar, "create_btn") else: i18n.tr(is_ar, "rename")
           if ui.draw_button(mx0 + mw - 210, my0 + mh - 50, 90, 32, ok_lbl, mx, my, true, false) and clicked:
             if modal_input.byteLength > 0:
               if modal_mode == 1:
                 np3 = sys.join_path(cur_path, modal_input)
                 if sys.mkdir(np3):
-                  toast_msg = "Created folder '" + modal_input + "'"
                   sys.load_dir(cur_path, show_hidden, all_entries)
-                  build_view_entries(all_entries, search_query, sort_col, sort_desc, view_entries)
+                  build_view_entries(all_entries, search_query, sort_col, sort_desc, is_ar, view_entries)
                   sel_path = np3
                   preview_loaded_for = ""
-                else:
-                  toast_msg = "Could not create folder"
               else if sel_path.byteLength > 0:
                 np4 = sys.join_path(sys.parent_path(sel_path), modal_input)
                 if sys.rename_item(sel_path, np4):
-                  toast_msg = "Renamed to '" + modal_input + "'"
                   sys.load_dir(cur_path, show_hidden, all_entries)
-                  build_view_entries(all_entries, search_query, sort_col, sort_desc, view_entries)
+                  build_view_entries(all_entries, search_query, sort_col, sort_desc, is_ar, view_entries)
                   sel_path = np4
                   preview_loaded_for = ""
-                else:
-                  toast_msg = "Rename failed"
-              toast_until_ms = now_ms + 3000
             modal_mode = 0
             need_redraw = true
-          if ui.draw_button(mx0 + mw - 110, my0 + mh - 50, 88, 32, "Cancel", mx, my, false, false) and clicked:
+          if ui.draw_button(mx0 + mw - 110, my0 + mh - 50, 88, 32, i18n.tr(is_ar, "cancel_btn"), mx, my, false, false) and clicked:
             modal_mode = 0
             need_redraw = true
 
         else if modal_mode == 3:
-          sys.text_bold(mx0 + 22, my0 + 18, "Delete item permanently?", ui.COL_TEXT, 1)
           del_name = if has_sel: view_entries[sel_idx].name else: ui.basename_of(sel_path)
-          sys.text(mx0 + 22, my0 + 50, "Target: " + ui.truncate_text(del_name, mw - 90, 1), ui.COL_TEXT, 1)
-          sys.text(mx0 + 22, my0 + 78, "This action permanently removes the item from disk.", ui.COL_TEXT_SUB, 0)
-          if ui.draw_button(mx0 + mw - 210, my0 + mh - 50, 90, 32, "Delete", mx, my, false, true) and clicked:
+          if is_ar:
+            ui.draw_text_right(mx0 + mw - 22, my0 + 18, i18n.tr(true, "delete_title"), ui.COL_TEXT, 1, true)
+            ui.draw_text_right(mx0 + mw - 22, my0 + 50, del_name, ui.COL_TEXT, 1, false)
+            ui.draw_text_right(mx0 + mw - 22, my0 + 78, i18n.tr(true, "delete_sub"), ui.COL_TEXT_SUB, 0, false)
+          else:
+            sys.text_bold(mx0 + 22, my0 + 18, i18n.tr(false, "delete_title"), ui.COL_TEXT, 1)
+            sys.text(mx0 + 22, my0 + 50, "Target: " + ui.truncate_text(del_name, mw - 90, 1), ui.COL_TEXT, 1)
+            sys.text(mx0 + 22, my0 + 78, i18n.tr(false, "delete_sub"), ui.COL_TEXT_SUB, 0)
+          if ui.draw_button(mx0 + mw - 210, my0 + mh - 50, 90, 32, i18n.tr(is_ar, "delete"), mx, my, false, true) and clicked:
             if sys.delete_item(sel_path):
-              toast_msg = "Deleted '" + del_name + "'"
               sel_path = ""
               preview_loaded_for = ""
               sys.load_dir(cur_path, show_hidden, all_entries)
-              build_view_entries(all_entries, search_query, sort_col, sort_desc, view_entries)
-            else:
-              toast_msg = "Delete failed (permission denied)"
-            toast_until_ms = now_ms + 3000
+              build_view_entries(all_entries, search_query, sort_col, sort_desc, is_ar, view_entries)
             modal_mode = 0
             need_redraw = true
-          if ui.draw_button(mx0 + mw - 110, my0 + mh - 50, 88, 32, "Cancel", mx, my, false, false) and clicked:
+          if ui.draw_button(mx0 + mw - 110, my0 + mh - 50, 88, 32, i18n.tr(is_ar, "cancel_btn"), mx, my, false, false) and clicked:
             modal_mode = 0
             need_redraw = true
 
         else if modal_mode == 4 and has_sel:
           pe = view_entries[sel_idx]
-          sys.text_bold(mx0 + 22, my0 + 18, "Properties — " + ui.truncate_text(pe.name, 260, 1), ui.COL_TEXT, 1)
+          if is_ar:
+            ui.draw_text_right(mx0 + mw - 22, my0 + 18, i18n.tr(true, "properties") + " — " + pe.name, ui.COL_TEXT, 1, true)
+          else:
+            sys.text_bold(mx0 + 22, my0 + 18, i18n.tr(false, "properties") + " — " + pe.name, ui.COL_TEXT, 1)
           sys.rect(mx0 + 22, my0 + 46, mw - 44, 1, ui.COL_BORDER)
-          sys.text(mx0 + 22, my0 + 62, "Type:       " + ui.file_type_label(pe.is_dir, pe.ext), ui.COL_TEXT_SUB, 1)
-          sys.text(mx0 + 22, my0 + 90, "Size:       " + (if pe.is_dir: "{preview_folder_count} items" else: "{ui.fmt_size(pe.size)} ({pe.size} bytes)"), ui.COL_TEXT_SUB, 1)
-          sys.text(mx0 + 22, my0 + 118, "Modified:   " + pe.mtime_str, ui.COL_TEXT_SUB, 1)
-          sys.text(mx0 + 22, my0 + 146, "Attributes: " + pe.perms_str, ui.COL_TEXT_SUB, 1)
-          sys.text(mx0 + 22, my0 + 174, "Path:       " + ui.truncate_text(pe.path, mw - 118, 0), ui.COL_TEXT_SUB, 0)
-          if ui.draw_button(mx0 + mw - 110, my0 + mh - 48, 88, 32, "Close", mx, my, true, false) and clicked:
+          sys.text(mx0 + 22, my0 + 62, i18n.tr(is_ar, "col_type") + ": " + i18n.file_type_label(is_ar, pe.is_dir, pe.ext), ui.COL_TEXT_SUB, 1)
+          sys.text(mx0 + 22, my0 + 90, i18n.tr(is_ar, "size_lbl") + " " + (if pe.is_dir: "{preview_folder_count}" else: ui.fmt_size(pe.size)), ui.COL_TEXT_SUB, 1)
+          sys.text(mx0 + 22, my0 + 118, i18n.tr(is_ar, "modified_lbl") + " " + pe.mtime_str, ui.COL_TEXT_SUB, 1)
+          sys.text(mx0 + 22, my0 + 146, i18n.tr(is_ar, "attrs_lbl") + " " + pe.perms_str, ui.COL_TEXT_SUB, 1)
+          sys.text(mx0 + 22, my0 + 174, ui.truncate_text(pe.path, mw - 44, 0), ui.COL_TEXT_SUB, 0)
+          if ui.draw_button(mx0 + mw - 110, my0 + mh - 48, 88, 32, i18n.tr(is_ar, "close_btn"), mx, my, true, false) and clicked:
             modal_mode = 0
             need_redraw = true
 
@@ -1700,9 +1984,10 @@ main() -> int:
 
     sys.sleep_ms(20)
 
-  # Print exact measured runtime telemetry on clean exit
-  print "=== Quds File Explorer Benchmark ==="
+  print "=== Quds File Explorer v2 Benchmark ==="
   print "Platform:    {sys.platform_name()}"
+  print "Host Font:   {sys.font_name()}"
+  print "Language:    " + (if is_ar: "Arabic (RTL)" else: "English (LTR)")
   print "Startup:     {sys.startup_ms()} ms"
   print "RAM RSS:     {sys.self_rss_kb()} KB ({ui.fmt_kb_mb(sys.self_rss_kb())})"
   print "RAM Peak:    {sys.self_hwm_kb()} KB ({ui.fmt_kb_mb(sys.self_hwm_kb())})"

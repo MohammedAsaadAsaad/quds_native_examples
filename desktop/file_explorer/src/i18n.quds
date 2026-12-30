@@ -1,0 +1,94 @@
+# Quds File Explorer — Compile-Time Embedded Bilingual i18n (English & Arabic)
+# Uses Quds's native embed_text(...) to bundle assets/i18n_en.txt and assets/i18n_ar.txt
+# directly into .rodata with zero external files required at runtime.
+
+const I18N_EN_RAW = embed_text("assets/i18n_en.txt")
+const I18N_AR_RAW = embed_text("assets/i18n_ar.txt")
+
+# Lookup a key in an embedded "key=value\n" UTF-8 table
+lookup_raw(raw: String, key: String) -> String:
+  needle = key + "="
+  n = raw.byteLength
+  var pos = 0
+  while pos < n:
+    var line_end = pos
+    while line_end < n and raw.byteAt(line_end) != 10:
+      line_end = line_end + 1
+    var clean_end = line_end
+    if clean_end > pos and raw.byteAt(clean_end - 1) == 13:
+      clean_end = clean_end - 1
+    if clean_end - pos > needle.byteLength:
+      line = raw.slice(pos, clean_end)
+      if line.startsWith(needle):
+        return line.slice(needle.byteLength, line.byteLength)
+    pos = line_end + 1
+  return key
+
+pub tr(is_ar: bool, key: String) -> String:
+  if is_ar:
+    return lookup_raw(I18N_AR_RAW, key)
+  return lookup_raw(I18N_EN_RAW, key)
+
+pub qa_display_name(is_ar: bool, name: String) -> String:
+  if not is_ar:
+    return name
+  if name == "Home":
+    return tr(true, "qa_home")
+  if name == "Desktop":
+    return tr(true, "qa_desktop")
+  if name == "Documents":
+    return tr(true, "qa_documents")
+  if name == "Downloads":
+    return tr(true, "qa_downloads")
+  if name == "Pictures":
+    return tr(true, "qa_pictures")
+  if name == "Quds Compiler":
+    return tr(true, "qa_quds")
+  if name == "Quds Examples":
+    return tr(true, "qa_examples")
+  if name == "Root (/)":
+    return tr(true, "qa_root")
+  if name == "Windows C:":
+    return tr(true, "qa_winc")
+  return name
+
+pub file_type_label(is_ar: bool, is_dir: bool, ext: String) -> String:
+  if is_dir:
+    return tr(is_ar, "type_folder")
+  if ext == "quds":
+    return tr(is_ar, "type_quds")
+  if ext == "c":
+    return tr(is_ar, "type_c")
+  if ext == "h" or ext == "hpp":
+    return tr(is_ar, "type_h")
+  if ext == "cpp" or ext == "cc":
+    return tr(is_ar, "type_cpp")
+  if ext == "rs":
+    return tr(is_ar, "type_rs")
+  if ext == "py":
+    return tr(is_ar, "type_py")
+  if ext == "sh":
+    return tr(is_ar, "type_sh")
+  if ext == "md":
+    return tr(is_ar, "type_md")
+  if ext == "txt" or ext == "log":
+    return tr(is_ar, "type_txt")
+  if ext == "toml" or ext == "yaml" or ext == "yml" or ext == "ini":
+    return tr(is_ar, "type_cfg")
+  if ext == "json":
+    return tr(is_ar, "type_json")
+  if ext == "png" or ext == "jpg" or ext == "jpeg" or ext == "bmp" or ext == "svg":
+    return tr(is_ar, "type_img")
+  if ext == "exe" or ext == "dll" or ext == "elf" or ext == "bin" or ext == "so":
+    return tr(is_ar, "type_app")
+  if ext == "zip" or ext == "tar" or ext == "gz" or ext == "xz" or ext == "img":
+    return tr(is_ar, "type_arch")
+  if ext == "pdf":
+    return tr(is_ar, "type_pdf")
+  if ext == "html" or ext == "css" or ext == "js":
+    return tr(is_ar, "type_web")
+  if ext.byteLength == 0:
+    return tr(is_ar, "type_file")
+  if is_ar:
+    return "ملف " + ext.toUpper()
+  return "{ext.toUpper()} File"

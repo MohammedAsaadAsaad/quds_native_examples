@@ -8,7 +8,6 @@
 #endif
 
 #include "fe_platform.h"
-#include "fe_font.h"
 
 #include <ctype.h>
 #include <errno.h>
@@ -30,6 +29,9 @@
 #include <X11/keysym.h>
 #include <dirent.h>
 #include <fcntl.h>
+#include <fontconfig/fontconfig.h>
+#include <ft2build.h>
+#include FT_FREETYPE_H
 #include <pwd.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
@@ -37,11 +39,12 @@
 #include <unistd.h>
 #endif
 
-#define FE_MAX_ENTRIES 4096
-#define FE_MAX_DRIVES  32
-#define FE_MAX_QA      12
-#define FE_KEY_Q_SIZE  64
-#define FE_PATH_MAX    512
+#define FE_MAX_ENTRIES   4096
+#define FE_MAX_DRIVES    32
+#define FE_MAX_QA        12
+#define FE_KEY_Q_SIZE    64
+#define FE_PATH_MAX      512
+#define FE_GLYPH_CACHE_N 1024
 
 typedef struct FeEntry {
     char    name[256];
@@ -69,6 +72,19 @@ typedef struct FeQA {
     char    path[FE_PATH_MAX];
     int64_t kind; /* 0=Home, 1=Desktop, 2=Documents, 3=Downloads, 4=Pictures, 5=Projects */
 } FeQA;
+
+#if !defined(_WIN32)
+typedef struct FeGlyphSlot {
+    uint32_t key; /* (cp << 4) | (scale << 1) | bold */
+    bool     used;
+    int16_t  adv;
+    int16_t  left;
+    int16_t  top;
+    uint16_t w;
+    uint16_t h;
+    uint8_t *alpha;
+} FeGlyphSlot;
+#endif
 
 typedef struct FeState {
     int width;
@@ -124,10 +140,15 @@ typedef struct FeState {
 
     char home_dir[FE_PATH_MAX];
     char default_dir[FE_PATH_MAX];
+    char font_name[128];
 
 #if defined(_WIN32)
     HWND       hwnd;
     HDC        hdc;
+    HDC        mem_dc;
+    HBITMAP    dib_bmp;
+    HBITMAP    old_bmp;
+    HFONT      fonts[6]; /* 0:s0, 1:s0b, 2:s1, 3:s1b, 4:s2, 5:s2b */
     BITMAPINFO bmi;
 #else
     Display *dpy;
@@ -135,13 +156,254 @@ typedef struct FeState {
     GC       gc;
     XImage  *ximg;
     Atom     wm_delete;
+
+    /* Host OS TrueType fonts via Fontconfig + FreeType */
+    FT_Library ft_lib;
+    FT_Face    ft_reg;
+    FT_Face    ft_bold;
+    FeGlyphSlot glyph_cache[FE_GLYPH_CACHE_N];
 #endif
 } FeState;
 
 static FeState g_fe;
 
 /* =========================================================================
- * Helpers
+ * UTF-8 Decoder + Arabic Contextual Shaper + BiDi Visual Engine
+ * ========================================================================= */
+
+typedef struct ArForm {
+    uint16_t cp;
+    uint16_t iso;
+    uint16_t fin;
+    uint16_t ini; /* 0 if right-joining only */
+    uint16_t med; /* 0 if right-joining only */
+} ArForm;
+
+static const ArForm g_ar_forms[] = {
+    { 0x0621, 0xFE80, 0xFE80, 0x0000, 0x0000 }, /* ء Hamza */
+    { 0x0622, 0xFE81, 0xFE82, 0x0000, 0x0000 }, /* آ Alef Madda */
+    { 0x0623, 0xFE83, 0xFE84, 0x0000, 0x0000 }, /* أ Alef Hamza Above */
+    { 0x0624, 0xFE85, 0xFE86, 0x0000, 0x0000 }, /* ؤ Waw Hamza */
+    { 0x0625, 0xFE87, 0xFE88, 0x0000, 0x0000 }, /* إ Alef Hamza Below */
+    { 0x0626, 0xFE89, 0xFE8A, 0xFE8B, 0xFE8C }, /* ئ Yeh Hamza */
+    { 0x0627, 0xFE8D, 0xFE8E, 0x0000, 0x0000 }, /* ا Alef */
+    { 0x0628, 0xFE8F, 0xFE90, 0xFE91, 0xFE92 }, /* ب Beh */
+    { 0x0629, 0xFE93, 0xFE94, 0x0000, 0x0000 }, /* ة Teh Marbuta */
+    { 0x062A, 0xFE95, 0xFE96, 0xFE97, 0xFE98 }, /* ت Teh */
+    { 0x062B, 0xFE99, 0xFE9A, 0xFE9B, 0xFE9C }, /* ث Theh */
+    { 0x062C, 0xFE9D, 0xFE9E, 0xFE9F, 0xFEA0 }, /* ج Jeem */
+    { 0x062D, 0xFEA1, 0xFEA2, 0xFEA3, 0xFEA4 }, /* ح Hah */
+    { 0x062E, 0xFEA5, 0xFEA6, 0xFEA7, 0xFEA8 }, /* خ Khah */
+    { 0x062F, 0xFEA9, 0xFEAA, 0x0000, 0x0000 }, /* د Dal */
+    { 0x0630, 0xFEAB, 0xFEAC, 0x0000, 0x0000 }, /* ذ Thal */
+    { 0x0631, 0xFEAD, 0xFEAE, 0x0000, 0x0000 }, /* ر Reh */
+    { 0x0632, 0xFEAF, 0xFEB0, 0x0000, 0x0000 }, /* ز Zain */
+    { 0x0633, 0xFEB1, 0xFEB2, 0xFEB3, 0xFEB4 }, /* س Seen */
+    { 0x0634, 0xFEB5, 0xFEB6, 0xFEB7, 0xFEB8 }, /* ش Sheen */
+    { 0x0635, 0xFEB9, 0xFEBA, 0xFEBB, 0xFEBC }, /* ص Sad */
+    { 0x0636, 0xFEBD, 0xFEBE, 0xFEBF, 0xFEC0 }, /* ض Dad */
+    { 0x0637, 0xFEC1, 0xFEC2, 0xFEC3, 0xFEC4 }, /* ط Tah */
+    { 0x0638, 0xFEC5, 0xFEC6, 0xFEC7, 0xFEC8 }, /* ظ Zah */
+    { 0x0639, 0xFEC9, 0xFECA, 0xFECB, 0xFECC }, /* ع Ain */
+    { 0x063A, 0xFECD, 0xFECE, 0xFECF, 0xFED0 }, /* غ Ghain */
+    { 0x0640, 0x0640, 0x0640, 0x0640, 0x0640 }, /* ـ Tatweel */
+    { 0x0641, 0xFED1, 0xFED2, 0xFED3, 0xFED4 }, /* ف Feh */
+    { 0x0642, 0xFED5, 0xFED6, 0xFED7, 0xFED8 }, /* ق Qaf */
+    { 0x0643, 0xFED9, 0xFEDA, 0xFEDB, 0xFEDC }, /* ك Kaf */
+    { 0x0644, 0xFEDD, 0xFEDE, 0xFEDF, 0xFEE0 }, /* ل Lam */
+    { 0x0645, 0xFEE1, 0xFEE2, 0xFEE3, 0xFEE4 }, /* م Meem */
+    { 0x0646, 0xFEE5, 0xFEE6, 0xFEE7, 0xFEE8 }, /* ن Noon */
+    { 0x0647, 0xFEE9, 0xFEEA, 0xFEEB, 0xFEEC }, /* ه Heh */
+    { 0x0648, 0xFEED, 0xFEEE, 0x0000, 0x0000 }, /* و Waw */
+    { 0x0649, 0xFEEF, 0xFEF0, 0x0000, 0x0000 }, /* ى Alef Maksura */
+    { 0x064A, 0xFEF1, 0xFEF2, 0xFEF3, 0xFEF4 }, /* ي Yeh */
+};
+
+static const ArForm *find_ar_form(uint32_t cp) {
+    for (size_t i = 0; i < sizeof(g_ar_forms) / sizeof(g_ar_forms[0]); i++) {
+        if (g_ar_forms[i].cp == cp) return &g_ar_forms[i];
+    }
+    return NULL;
+}
+
+static bool is_ar_diacritic(uint32_t cp) {
+    return (cp >= 0x064B && cp <= 0x065F) || cp == 0x0670;
+}
+
+static bool is_rtl_cp(uint32_t cp) {
+    return (cp >= 0x0600 && cp <= 0x06FF) || (cp >= 0xFE70 && cp <= 0xFEFF);
+}
+
+static bool is_ltr_strong(uint32_t cp) {
+    return (cp >= 'A' && cp <= 'Z') || (cp >= 'a' && cp <= 'z') || (cp >= '0' && cp <= '9');
+}
+
+static bool is_ltr_inner_punct(uint32_t cp) {
+    return cp == '.' || cp == '-' || cp == '_' || cp == '/' || cp == '\\' ||
+           cp == ':' || cp == '%' || cp == '+' || cp == '#';
+}
+
+static uint32_t mirror_bracket(uint32_t cp) {
+    if (cp == '(') return ')';
+    if (cp == ')') return '(';
+    if (cp == '[') return ']';
+    if (cp == ']') return '[';
+    if (cp == '<') return '>';
+    if (cp == '>') return '<';
+    return cp;
+}
+
+static int utf8_to_codepoints(const char *s, int64_t byte_len, uint32_t *out, int max_out) {
+    int n = 0;
+    int64_t i = 0;
+    while (i < byte_len && n < max_out) {
+        unsigned char c = (unsigned char)s[i];
+        if (c < 0x80) {
+            out[n++] = (uint32_t)c;
+            i += 1;
+        } else if ((c & 0xE0) == 0xC0 && i + 1 < byte_len) {
+            uint32_t cp = ((uint32_t)(c & 0x1F) << 6) | ((uint32_t)((unsigned char)s[i + 1] & 0x3F));
+            out[n++] = cp;
+            i += 2;
+        } else if ((c & 0xF0) == 0xE0 && i + 2 < byte_len) {
+            uint32_t cp = ((uint32_t)(c & 0x0F) << 12) |
+                          ((uint32_t)((unsigned char)s[i + 1] & 0x3F) << 6) |
+                          ((uint32_t)((unsigned char)s[i + 2] & 0x3F));
+            out[n++] = cp;
+            i += 3;
+        } else if ((c & 0xF8) == 0xF0 && i + 3 < byte_len) {
+            uint32_t cp = ((uint32_t)(c & 0x07) << 18) |
+                          ((uint32_t)((unsigned char)s[i + 1] & 0x3F) << 12) |
+                          ((uint32_t)((unsigned char)s[i + 2] & 0x3F) << 6) |
+                          ((uint32_t)((unsigned char)s[i + 3] & 0x3F));
+            out[n++] = cp;
+            i += 4;
+        } else {
+            out[n++] = '?';
+            i += 1;
+        }
+    }
+    return n;
+}
+
+static int shape_and_bidi_visual(const char *s, int64_t byte_len, uint32_t *vis_out, int max_out) {
+    uint32_t raw[512];
+    int raw_n = utf8_to_codepoints(s, byte_len, raw, 512);
+    if (raw_n <= 0) return 0;
+
+    bool has_rtl = false;
+    for (int i = 0; i < raw_n; i++) {
+        if (is_rtl_cp(raw[i])) { has_rtl = true; break; }
+    }
+    if (!has_rtl) {
+        int cnt = raw_n < max_out ? raw_n : max_out;
+        for (int i = 0; i < cnt; i++) vis_out[i] = raw[i];
+        return cnt;
+    }
+
+    /* Step 1: Strip combining Arabic diacritics for clean joining */
+    uint32_t clean[512];
+    int cn = 0;
+    for (int i = 0; i < raw_n && cn < 512; i++) {
+        if (!is_ar_diacritic(raw[i])) clean[cn++] = raw[i];
+    }
+
+    /* Step 2: Arabic Contextual Shaping + Lam-Alef Ligatures */
+    uint32_t shaped[512];
+    int sn = 0;
+    for (int i = 0; i < cn && sn < 512; i++) {
+        uint32_t cur = clean[i];
+        const ArForm *f = find_ar_form(cur);
+        if (!f) {
+            shaped[sn++] = cur;
+            continue;
+        }
+        bool prev_joins = false;
+        if (i > 0) {
+            const ArForm *pf = find_ar_form(clean[i - 1]);
+            if (pf && pf->ini != 0) prev_joins = true;
+        }
+        /* Check Lam-Alef ligatures (لا لأ لإ لآ) */
+        if (cur == 0x0644 && i + 1 < cn) {
+            uint32_t nx = clean[i + 1];
+            uint16_t lig_iso = 0, lig_fin = 0;
+            if (nx == 0x0622)      { lig_iso = 0xFEF5; lig_fin = 0xFEF6; }
+            else if (nx == 0x0623) { lig_iso = 0xFEF7; lig_fin = 0xFEF8; }
+            else if (nx == 0x0625) { lig_iso = 0xFEF9; lig_fin = 0xFEFA; }
+            else if (nx == 0x0627) { lig_iso = 0xFEFB; lig_fin = 0xFEFC; }
+            if (lig_iso != 0) {
+                shaped[sn++] = prev_joins ? lig_fin : lig_iso;
+                i++; /* consume Alef */
+                continue;
+            }
+        }
+        bool next_joins = false;
+        if (i + 1 < cn) {
+            const ArForm *nf = find_ar_form(clean[i + 1]);
+            if (nf && nf->cp != 0x0621) next_joins = true;
+        }
+        if (prev_joins && next_joins && f->med != 0) shaped[sn++] = f->med;
+        else if (prev_joins && f->fin != 0)           shaped[sn++] = f->fin;
+        else if (next_joins && f->ini != 0)           shaped[sn++] = f->ini;
+        else                                          shaped[sn++] = f->iso;
+    }
+
+    /* Step 3: BiDi visual reordering for RTL base paragraph.
+     * Reverse the full shaped sequence, then un-reverse contiguous LTR runs
+     * (ASCII letters/digits/paths/units like "5.5 MB", "Makefile", "Z:\\home"). */
+    int cnt = sn < max_out ? sn : max_out;
+    for (int i = 0; i < cnt; i++) {
+        vis_out[i] = mirror_bracket(shaped[cnt - 1 - i]);
+    }
+
+    int pos = 0;
+    while (pos < cnt) {
+        if (is_ltr_strong(vis_out[pos])) {
+            int start = pos;
+            int end = pos;
+            while (pos < cnt) {
+                uint32_t c = vis_out[pos];
+                if (is_ltr_strong(c)) {
+                    end = pos;
+                    pos++;
+                } else if ((c == ' ' || is_ltr_inner_punct(c)) && pos + 1 < cnt) {
+                    /* Look ahead: include space/punct only if followed by another LTR token */
+                    int k = pos + 1;
+                    while (k < cnt && is_ltr_inner_punct(vis_out[k])) k++;
+                    if (k < cnt && is_ltr_strong(vis_out[k])) {
+                        pos++;
+                    } else if (is_ltr_inner_punct(c) && (c == '%' || c == ':' || c == '+')) {
+                        /* Trailing unit like % or C: belongs to the LTR token */
+                        end = pos;
+                        pos++;
+                    } else {
+                        break;
+                    }
+                } else {
+                    break;
+                }
+            }
+            /* Reverse visual slice [start..end] back to LTR order */
+            int l = start, r = end;
+            while (l < r) {
+                uint32_t tmp = vis_out[l];
+                vis_out[l] = vis_out[r];
+                vis_out[r] = tmp;
+                l++;
+                r--;
+            }
+            /* Restore brackets inside LTR runs */
+            for (int k = start; k <= end; k++) vis_out[k] = mirror_bracket(vis_out[k]);
+        } else {
+            pos++;
+        }
+    }
+
+    return cnt;
+}
+
+/* =========================================================================
+ * General Helpers
  * ========================================================================= */
 static QudsString fe_make_str(const char *s) {
     if (!s) s = "";
@@ -189,25 +451,17 @@ static void format_time_str(time_t t, char *out, size_t out_sz) {
 #else
     if (!localtime_r(&t, &tmv)) memset(&tmv, 0, sizeof(tmv));
 #endif
+    int yr = tmv.tm_year + 1900;
+    if (yr < 1970 || yr > 9999) yr = 2026;
     snprintf(out, out_sz, "%04d-%02d-%02d %02d:%02d",
-             tmv.tm_year + 1900, tmv.tm_mon + 1, tmv.tm_mday,
-             tmv.tm_hour, tmv.tm_min);
+             yr, (tmv.tm_mon + 1) & 15, tmv.tm_mday & 31,
+             tmv.tm_hour & 31, tmv.tm_min & 63);
 }
 
-static bool cstr_is_dir(const char *p) {
-    if (!p || !p[0]) return false;
-#if defined(_WIN32)
-    DWORD attr = GetFileAttributesA(p);
-    return (attr != INVALID_FILE_ATTRIBUTES) && ((attr & FILE_ATTRIBUTE_DIRECTORY) != 0);
-#else
-    struct stat st;
-    return stat(p, &st) == 0 && S_ISDIR(st.st_mode);
-#endif
-}
+static bool cstr_is_dir(const char *p);
 
 static void add_qa_if_dir(const char *name, const char *path, int64_t kind) {
     if (g_fe.qa_count >= FE_MAX_QA || !path || !path[0]) return;
-    /* Deduplicate by path */
     for (int64_t i = 0; i < g_fe.qa_count; i++) {
         if (strcmp(g_fe.qa[i].path, path) == 0) return;
     }
@@ -234,9 +488,31 @@ static FeEntry *fe_alloc_entry(void) {
 }
 
 /* =========================================================================
- * Windows Backend (Win32 API + GDI + K32GetProcessMemoryInfo)
+ * Windows Backend (Win32 API + GDI Host Fonts + Wide UTF-8 Filesystem)
  * ========================================================================= */
 #if defined(_WIN32)
+
+static void utf8_to_wide(const char *s, wchar_t *wout, int wcap) {
+    if (!wout || wcap <= 0) return;
+    if (!s || !s[0]) { wout[0] = 0; return; }
+    int n = MultiByteToWideChar(CP_UTF8, 0, s, -1, wout, wcap);
+    if (n <= 0) wout[0] = 0;
+}
+
+static void wide_to_utf8(const wchar_t *ws, char *out, int cap) {
+    if (!out || cap <= 0) return;
+    if (!ws || !ws[0]) { out[0] = 0; return; }
+    int n = WideCharToMultiByte(CP_UTF8, 0, ws, -1, out, cap, NULL, NULL);
+    if (n <= 0) out[0] = 0;
+}
+
+static bool cstr_is_dir(const char *p) {
+    if (!p || !p[0]) return false;
+    wchar_t wp[FE_PATH_MAX];
+    utf8_to_wide(p, wp, FE_PATH_MAX);
+    DWORD attr = GetFileAttributesW(wp);
+    return (attr != INVALID_FILE_ATTRIBUTES) && ((attr & FILE_ATTRIBUTE_DIRECTORY) != 0);
+}
 
 typedef struct FeProcessMemoryCounters {
     DWORD  cb;
@@ -350,34 +626,51 @@ static LRESULT CALLBACK fe_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             if (wp >= 32 && wp <= 126) fe_push_key((int64_t)wp);
             return 0;
         default:
-            return DefWindowProcA(hwnd, msg, wp, lp);
+            return DefWindowProcW(hwnd, msg, wp, lp);
     }
 }
 
-static bool backend_open(const char *title) {
-    HINSTANCE hinst = GetModuleHandleA(NULL);
-    WNDCLASSA wc;
-    memset(&wc, 0, sizeof(wc));
-    wc.style = CS_DBLCLKS;
-    wc.lpfnWndProc = fe_wndproc;
-    wc.hInstance = hinst;
-    wc.lpszClassName = "QudsFileExplorerWin32";
-    wc.hCursor = LoadCursor(NULL, IDC_ARROW);
-    RegisterClassA(&wc);
+static void win_init_fonts(void) {
+    /* Pick best available host OS TrueType font with Arabic + Latin support */
+    const wchar_t *candidates[] = { L"Segoe UI", L"DejaVu Sans", L"Tahoma", L"Arial" };
+    const char *cnames[] = { "Segoe UI (Win32 GDI)", "DejaVu Sans (Win32 GDI)", "Tahoma (Win32 GDI)", "Arial (Win32 GDI)" };
+    const wchar_t *chosen = L"DejaVu Sans";
+    snprintf(g_fe.font_name, sizeof(g_fe.font_name), "Win32 Host Font");
 
-    RECT rc = {0, 0, g_fe.width, g_fe.height};
-    DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
-    AdjustWindowRect(&rc, style, FALSE);
+    for (int c = 0; c < 4; c++) {
+        HFONT tf = CreateFontW(-14, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+                               DEFAULT_CHARSET, OUT_TT_PRECIS, CLIP_DEFAULT_PRECIS,
+                               ANTIALIASED_QUALITY, DEFAULT_PITCH | FF_SWISS, candidates[c]);
+        if (tf) {
+            HGDIOBJ old = SelectObject(g_fe.mem_dc, tf);
+            wchar_t face[64] = {0};
+            GetTextFaceW(g_fe.mem_dc, 64, face);
+            SelectObject(g_fe.mem_dc, old);
+            DeleteObject(tf);
+            if (_wcsicmp(face, candidates[c]) == 0) {
+                chosen = candidates[c];
+                snprintf(g_fe.font_name, sizeof(g_fe.font_name), "%s", cnames[c]);
+                break;
+            }
+        }
+    }
 
-    g_fe.hwnd = CreateWindowA(
-        "QudsFileExplorerWin32", title, style,
-        CW_USEDEFAULT, CW_USEDEFAULT,
-        rc.right - rc.left, rc.bottom - rc.top,
-        NULL, NULL, hinst, NULL
-    );
-    if (!g_fe.hwnd) return false;
+    int heights[3] = { -11, -13, -20 };
+    for (int sc = 0; sc < 3; sc++) {
+        g_fe.fonts[sc * 2 + 0] = CreateFontW(
+            heights[sc], 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+            DEFAULT_CHARSET, OUT_TT_PRECIS, CLIP_DEFAULT_PRECIS,
+            ANTIALIASED_QUALITY, DEFAULT_PITCH | FF_SWISS, chosen
+        );
+        g_fe.fonts[sc * 2 + 1] = CreateFontW(
+            heights[sc], 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE,
+            DEFAULT_CHARSET, OUT_TT_PRECIS, CLIP_DEFAULT_PRECIS,
+            ANTIALIASED_QUALITY, DEFAULT_PITCH | FF_SWISS, chosen
+        );
+    }
+}
 
-    g_fe.hdc = GetDC(g_fe.hwnd);
+static bool backend_init_surface(void) {
     memset(&g_fe.bmi, 0, sizeof(g_fe.bmi));
     g_fe.bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
     g_fe.bmi.bmiHeader.biWidth = g_fe.width;
@@ -386,6 +679,45 @@ static bool backend_open(const char *title) {
     g_fe.bmi.bmiHeader.biBitCount = 32;
     g_fe.bmi.bmiHeader.biCompression = BI_RGB;
 
+    g_fe.mem_dc = CreateCompatibleDC(NULL);
+    if (!g_fe.mem_dc) return false;
+    void *bits = NULL;
+    g_fe.dib_bmp = CreateDIBSection(g_fe.mem_dc, &g_fe.bmi, DIB_RGB_COLORS, &bits, NULL, 0);
+    if (!g_fe.dib_bmp || !bits) return false;
+    g_fe.old_bmp = (HBITMAP)SelectObject(g_fe.mem_dc, g_fe.dib_bmp);
+    g_fe.pixels = (uint32_t *)bits;
+    SetBkMode(g_fe.mem_dc, TRANSPARENT);
+    win_init_fonts();
+    return true;
+}
+
+static bool backend_open(const char *title) {
+    HINSTANCE hinst = GetModuleHandleW(NULL);
+    WNDCLASSW wc;
+    memset(&wc, 0, sizeof(wc));
+    wc.style = CS_DBLCLKS;
+    wc.lpfnWndProc = fe_wndproc;
+    wc.hInstance = hinst;
+    wc.lpszClassName = L"QudsFileExplorerWin32W";
+    wc.hCursor = LoadCursor(NULL, IDC_ARROW);
+    RegisterClassW(&wc);
+
+    RECT rc = {0, 0, g_fe.width, g_fe.height};
+    DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
+    AdjustWindowRect(&rc, style, FALSE);
+
+    wchar_t wtitle[256];
+    utf8_to_wide(title, wtitle, 256);
+
+    g_fe.hwnd = CreateWindowW(
+        L"QudsFileExplorerWin32W", wtitle, style,
+        CW_USEDEFAULT, CW_USEDEFAULT,
+        rc.right - rc.left, rc.bottom - rc.top,
+        NULL, NULL, hinst, NULL
+    );
+    if (!g_fe.hwnd) return false;
+
+    g_fe.hdc = GetDC(g_fe.hwnd);
     ShowWindow(g_fe.hwnd, SW_SHOW);
     UpdateWindow(g_fe.hwnd);
     return true;
@@ -393,24 +725,20 @@ static bool backend_open(const char *title) {
 
 static void backend_poll(void) {
     MSG msg;
-    while (PeekMessageA(&msg, NULL, 0, 0, PM_REMOVE)) {
+    while (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE)) {
         if (msg.message == WM_QUIT) {
             g_fe.running = false;
             break;
         }
         TranslateMessage(&msg);
-        DispatchMessageA(&msg);
+        DispatchMessageW(&msg);
     }
 }
 
 static void backend_present(void) {
-    if (!g_fe.hdc || !g_fe.pixels) return;
-    StretchDIBits(
-        g_fe.hdc,
-        0, 0, g_fe.width, g_fe.height,
-        0, 0, g_fe.width, g_fe.height,
-        g_fe.pixels, &g_fe.bmi, DIB_RGB_COLORS, SRCCOPY
-    );
+    GdiFlush();
+    if (!g_fe.hdc || !g_fe.mem_dc) return;
+    BitBlt(g_fe.hdc, 0, 0, g_fe.width, g_fe.height, g_fe.mem_dc, 0, 0, SRCCOPY);
 }
 
 static void backend_close(void) {
@@ -418,6 +746,73 @@ static void backend_close(void) {
     if (g_fe.hwnd) DestroyWindow(g_fe.hwnd);
     g_fe.hwnd = NULL;
     g_fe.hdc = NULL;
+}
+
+static void backend_free_surface(void) {
+    for (int i = 0; i < 6; i++) {
+        if (g_fe.fonts[i]) { DeleteObject(g_fe.fonts[i]); g_fe.fonts[i] = NULL; }
+    }
+    if (g_fe.mem_dc) {
+        if (g_fe.old_bmp) SelectObject(g_fe.mem_dc, g_fe.old_bmp);
+        DeleteDC(g_fe.mem_dc);
+        g_fe.mem_dc = NULL;
+    }
+    if (g_fe.dib_bmp) {
+        DeleteObject(g_fe.dib_bmp);
+        g_fe.dib_bmp = NULL;
+    }
+    g_fe.pixels = NULL;
+}
+
+static HFONT win_pick_font(int64_t scale, bool bold) {
+    int idx = (scale <= 0) ? 0 : ((scale >= 2) ? 4 : 2);
+    if (bold) idx += 1;
+    return g_fe.fonts[idx];
+}
+
+static void draw_text_impl(int64_t x, int64_t y, QudsString text, int64_t rgb, int64_t scale, bool bold) {
+    if (!g_fe.mem_dc) return;
+    const char *s = quds_str_data(&text);
+    int64_t len = quds_str_len(text);
+    if (len <= 0) return;
+
+    uint32_t vis[512];
+    int n = shape_and_bidi_visual(s, len, vis, 512);
+    if (n <= 0) return;
+
+    wchar_t wbuf[512];
+    for (int i = 0; i < n; i++) wbuf[i] = (wchar_t)(vis[i] <= 0xFFFF ? vis[i] : '?');
+
+    HFONT f = win_pick_font(scale, bold);
+    HGDIOBJ old = SelectObject(g_fe.mem_dc, f);
+    uint32_t r = (uint32_t)((rgb >> 16) & 0xFF);
+    uint32_t g = (uint32_t)((rgb >>  8) & 0xFF);
+    uint32_t b = (uint32_t)( rgb        & 0xFF);
+    SetTextColor(g_fe.mem_dc, RGB(r, g, b));
+
+    RECT clip_rc = { g_fe.clip_x0, g_fe.clip_y0, g_fe.clip_x1, g_fe.clip_y1 };
+    ExtTextOutW(g_fe.mem_dc, (int)x, (int)y, ETO_CLIPPED | ETO_IGNORELANGUAGE, &clip_rc, wbuf, (UINT)n, NULL);
+    SelectObject(g_fe.mem_dc, old);
+}
+
+int64_t fe_text_width(QudsString text, int64_t scale) {
+    if (!g_fe.mem_dc) return 0;
+    const char *s = quds_str_data(&text);
+    int64_t len = quds_str_len(text);
+    if (len <= 0) return 0;
+
+    uint32_t vis[512];
+    int n = shape_and_bidi_visual(s, len, vis, 512);
+    if (n <= 0) return 0;
+    wchar_t wbuf[512];
+    for (int i = 0; i < n; i++) wbuf[i] = (wchar_t)(vis[i] <= 0xFFFF ? vis[i] : '?');
+
+    HGDIOBJ old = SelectObject(g_fe.mem_dc, win_pick_font(scale, false));
+    SIZE sz;
+    sz.cx = 0;
+    GetTextExtentPoint32W(g_fe.mem_dc, wbuf, n, &sz);
+    SelectObject(g_fe.mem_dc, old);
+    return (int64_t)sz.cx;
 }
 
 static void os_init_dirs(void) {
@@ -431,9 +826,9 @@ static void os_init_dirs(void) {
     if (up && up[0]) snprintf(g_fe.home_dir, sizeof(g_fe.home_dir), "%s", up);
     else snprintf(g_fe.home_dir, sizeof(g_fe.home_dir), "C:\\");
 
-    char cwd[FE_PATH_MAX];
-    if (GetCurrentDirectoryA((DWORD)sizeof(cwd), cwd) > 0) {
-        snprintf(g_fe.default_dir, sizeof(g_fe.default_dir), "%s", cwd);
+    wchar_t wcwd[FE_PATH_MAX];
+    if (GetCurrentDirectoryW(FE_PATH_MAX, wcwd) > 0) {
+        wide_to_utf8(wcwd, g_fe.default_dir, sizeof(g_fe.default_dir));
     } else {
         snprintf(g_fe.default_dir, sizeof(g_fe.default_dir), "%s", g_fe.home_dir);
     }
@@ -443,7 +838,7 @@ void fe_refresh_quick_access(void) {
     g_fe.qa_count = 0;
     add_qa_if_dir("Home", g_fe.home_dir, 0);
 
-    char buf[FE_PATH_MAX];
+    char buf[FE_PATH_MAX + 64];
     snprintf(buf, sizeof(buf), "%s\\Desktop", g_fe.home_dir);
     add_qa_if_dir("Desktop", buf, 1);
     snprintf(buf, sizeof(buf), "%s\\Documents", g_fe.home_dir);
@@ -453,7 +848,6 @@ void fe_refresh_quick_access(void) {
     snprintf(buf, sizeof(buf), "%s\\Pictures", g_fe.home_dir);
     add_qa_if_dir("Pictures", buf, 4);
 
-    /* Useful workspace pins when present */
     add_qa_if_dir("Quds Compiler", "Z:\\home\\antigravity\\MohammedAsaadAsaad\\quds", 5);
     add_qa_if_dir("Quds Examples", "Z:\\home\\antigravity\\MohammedAsaadAsaad\\quds_native_examples", 5);
     add_qa_if_dir("Windows C:", "C:\\", 5);
@@ -473,18 +867,12 @@ void fe_refresh_drives(void) {
         memset(d, 0, sizeof(*d));
         snprintf(d->path, sizeof(d->path), "%s", root);
 
-        char vol[64] = {0};
-        char fs[32] = {0};
+        char vol[64] = {0}, fs[32] = {0};
         GetVolumeInformationA(root, vol, sizeof(vol), NULL, NULL, NULL, fs, sizeof(fs));
-        if (vol[0]) {
-            snprintf(d->name, sizeof(d->name), "%s (%c:)", vol, 'A' + i);
-        } else if (dt == DRIVE_REMOTE) {
-            snprintf(d->name, sizeof(d->name), "Network Drive (%c:)", 'A' + i);
-        } else if (dt == DRIVE_REMOVABLE) {
-            snprintf(d->name, sizeof(d->name), "Removable Disk (%c:)", 'A' + i);
-        } else {
-            snprintf(d->name, sizeof(d->name), "Local Disk (%c:)", 'A' + i);
-        }
+        if (vol[0]) snprintf(d->name, sizeof(d->name), "%s (%c:)", vol, 'A' + i);
+        else if (dt == DRIVE_REMOTE) snprintf(d->name, sizeof(d->name), "Network Drive (%c:)", 'A' + i);
+        else if (dt == DRIVE_REMOVABLE) snprintf(d->name, sizeof(d->name), "Removable Disk (%c:)", 'A' + i);
+        else snprintf(d->name, sizeof(d->name), "Local Disk (%c:)", 'A' + i);
         snprintf(d->fs, sizeof(d->fs), "%s", fs[0] ? fs : "NTFS");
 
         ULARGE_INTEGER avail, total, freeb;
@@ -503,19 +891,17 @@ bool fe_list_dir(QudsString path, bool show_hidden) {
     char clean[FE_PATH_MAX];
     snprintf(clean, sizeof(clean), "%s", dir);
     size_t len = strlen(clean);
-    while (len > 3 && (clean[len - 1] == '\\' || clean[len - 1] == '/')) {
-        clean[--len] = '\0';
-    }
+    while (len > 3 && (clean[len - 1] == '\\' || clean[len - 1] == '/')) clean[--len] = '\0';
 
     char pattern[FE_PATH_MAX + 8];
-    if (len > 0 && (clean[len - 1] == '\\' || clean[len - 1] == '/')) {
-        snprintf(pattern, sizeof(pattern), "%s*", clean);
-    } else {
-        snprintf(pattern, sizeof(pattern), "%s\\*", clean);
-    }
+    if (len > 0 && (clean[len - 1] == '\\' || clean[len - 1] == '/')) snprintf(pattern, sizeof(pattern), "%s*", clean);
+    else snprintf(pattern, sizeof(pattern), "%s\\*", clean);
 
-    WIN32_FIND_DATAA fd;
-    HANDLE h = FindFirstFileA(pattern, &fd);
+    wchar_t wpat[FE_PATH_MAX + 8];
+    utf8_to_wide(pattern, wpat, FE_PATH_MAX + 8);
+
+    WIN32_FIND_DATAW fd;
+    HANDLE h = FindFirstFileW(wpat, &fd);
     if (h == INVALID_HANDLE_VALUE) {
         g_fe.entry_count = 0;
         return false;
@@ -523,30 +909,29 @@ bool fe_list_dir(QudsString path, bool show_hidden) {
 
     g_fe.entry_count = 0;
     do {
-        if (strcmp(fd.cFileName, ".") == 0 || strcmp(fd.cFileName, "..") == 0) continue;
-        bool is_hidden = (fd.dwFileAttributes & FILE_ATTRIBUTE_HIDDEN) != 0 || fd.cFileName[0] == '.';
+        if (wcscmp(fd.cFileName, L".") == 0 || wcscmp(fd.cFileName, L"..") == 0) continue;
+        char utf8_name[256];
+        wide_to_utf8(fd.cFileName, utf8_name, sizeof(utf8_name));
+        bool is_hidden = (fd.dwFileAttributes & FILE_ATTRIBUTE_HIDDEN) != 0 || utf8_name[0] == '.';
         if (!show_hidden && is_hidden) continue;
+
         FeEntry *e = fe_alloc_entry();
         if (!e) break;
-        snprintf(e->name, sizeof(e->name), "%s", fd.cFileName);
-        if (len > 0 && (clean[len - 1] == '\\' || clean[len - 1] == '/')) {
-            snprintf(e->path, sizeof(e->path), "%s%s", clean, fd.cFileName);
-        } else {
-            snprintf(e->path, sizeof(e->path), "%s\\%s", clean, fd.cFileName);
-        }
+        snprintf(e->name, sizeof(e->name), "%s", utf8_name);
+        if (len > 0 && (clean[len - 1] == '\\' || clean[len - 1] == '/')) snprintf(e->path, sizeof(e->path), "%s%s", clean, utf8_name);
+        else snprintf(e->path, sizeof(e->path), "%s\\%s", clean, utf8_name);
         e->is_dir = (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
         e->is_hidden = is_hidden;
         extract_ext_lower(e->name, e->is_dir, e->ext, sizeof(e->ext));
         e->size = e->is_dir ? 0 : (((int64_t)fd.nFileSizeHigh << 32) | (int64_t)fd.nFileSizeLow);
         e->mtime_sec = filetime_to_unix(fd.ftLastWriteTime);
         format_time_str((time_t)e->mtime_sec, e->mtime_str, sizeof(e->mtime_str));
-
         snprintf(e->perms_str, sizeof(e->perms_str), "%c%c%c%c",
                  e->is_dir ? 'D' : '-',
                  (fd.dwFileAttributes & FILE_ATTRIBUTE_READONLY) ? 'R' : 'W',
                  (fd.dwFileAttributes & FILE_ATTRIBUTE_HIDDEN) ? 'H' : '-',
                  (fd.dwFileAttributes & FILE_ATTRIBUTE_ARCHIVE) ? 'A' : '-');
-    } while (FindNextFileA(h, &fd));
+    } while (FindNextFileW(h, &fd));
 
     FindClose(h);
     return true;
@@ -555,79 +940,80 @@ bool fe_list_dir(QudsString path, bool show_hidden) {
 bool fe_path_exists(QudsString path) {
     const char *p = quds_str_cstr(&path);
     if (!p || !p[0]) return false;
-    return GetFileAttributesA(p) != INVALID_FILE_ATTRIBUTES;
+    wchar_t wp[FE_PATH_MAX];
+    utf8_to_wide(p, wp, FE_PATH_MAX);
+    return GetFileAttributesW(wp) != INVALID_FILE_ATTRIBUTES;
 }
 
 bool fe_path_is_dir(QudsString path) {
-    const char *p = quds_str_cstr(&path);
-    if (!p || !p[0]) return false;
-    DWORD attr = GetFileAttributesA(p);
-    return (attr != INVALID_FILE_ATTRIBUTES) && ((attr & FILE_ATTRIBUTE_DIRECTORY) != 0);
+    return cstr_is_dir(quds_str_cstr(&path));
 }
 
 bool fe_mkdir(QudsString path) {
     const char *p = quds_str_cstr(&path);
     if (!p || !p[0]) return false;
-    return CreateDirectoryA(p, NULL) ? true : false;
+    wchar_t wp[FE_PATH_MAX];
+    utf8_to_wide(p, wp, FE_PATH_MAX);
+    return CreateDirectoryW(wp, NULL) ? true : false;
 }
 
 bool fe_rename_item(QudsString old_path, QudsString new_path) {
     const char *op = quds_str_cstr(&old_path);
     const char *np = quds_str_cstr(&new_path);
     if (!op || !np || !op[0] || !np[0]) return false;
-    return MoveFileExA(op, np, MOVEFILE_COPY_ALLOWED) ? true : false;
+    wchar_t wop[FE_PATH_MAX], wnp[FE_PATH_MAX];
+    utf8_to_wide(op, wop, FE_PATH_MAX);
+    utf8_to_wide(np, wnp, FE_PATH_MAX);
+    return MoveFileExW(wop, wnp, MOVEFILE_COPY_ALLOWED) ? true : false;
 }
 
-static bool win_delete_recursive(const char *path) {
-    DWORD attr = GetFileAttributesA(path);
+static bool win_delete_recursive(const wchar_t *path) {
+    DWORD attr = GetFileAttributesW(path);
     if (attr == INVALID_FILE_ATTRIBUTES) return false;
-    if (!(attr & FILE_ATTRIBUTE_DIRECTORY)) {
-        return DeleteFileA(path) ? true : false;
-    }
-    /* Refuse drive roots like C:\ */
-    if (strlen(path) <= 3) return false;
-    char pattern[FE_PATH_MAX + 8];
-    snprintf(pattern, sizeof(pattern), "%s\\*", path);
-    WIN32_FIND_DATAA fd;
-    HANDLE h = FindFirstFileA(pattern, &fd);
+    if (!(attr & FILE_ATTRIBUTE_DIRECTORY)) return DeleteFileW(path) ? true : false;
+    if (wcslen(path) <= 3) return false;
+    wchar_t pattern[FE_PATH_MAX + 8];
+    _snwprintf(pattern, FE_PATH_MAX + 8, L"%ls\\*", path);
+    WIN32_FIND_DATAW fd;
+    HANDLE h = FindFirstFileW(pattern, &fd);
     if (h != INVALID_HANDLE_VALUE) {
         do {
-            if (strcmp(fd.cFileName, ".") == 0 || strcmp(fd.cFileName, "..") == 0) continue;
-            char child[FE_PATH_MAX];
-            snprintf(child, sizeof(child), "%s\\%s", path, fd.cFileName);
+            if (wcscmp(fd.cFileName, L".") == 0 || wcscmp(fd.cFileName, L"..") == 0) continue;
+            wchar_t child[FE_PATH_MAX];
+            _snwprintf(child, FE_PATH_MAX, L"%ls\\%ls", path, fd.cFileName);
             win_delete_recursive(child);
-        } while (FindNextFileA(h, &fd));
+        } while (FindNextFileW(h, &fd));
         FindClose(h);
     }
-    return RemoveDirectoryA(path) ? true : false;
+    return RemoveDirectoryW(path) ? true : false;
 }
 
 bool fe_delete_item(QudsString path) {
     const char *p = quds_str_cstr(&path);
     if (!p || strlen(p) <= 3) return false;
-    return win_delete_recursive(p);
+    wchar_t wp[FE_PATH_MAX];
+    utf8_to_wide(p, wp, FE_PATH_MAX);
+    return win_delete_recursive(wp);
 }
 
-static bool win_copy_recursive(const char *src, const char *dst) {
-    DWORD attr = GetFileAttributesA(src);
+static bool win_copy_recursive(const wchar_t *src, const wchar_t *dst) {
+    DWORD attr = GetFileAttributesW(src);
     if (attr == INVALID_FILE_ATTRIBUTES) return false;
-    if (!(attr & FILE_ATTRIBUTE_DIRECTORY)) {
-        return CopyFileA(src, dst, FALSE) ? true : false;
-    }
-    CreateDirectoryA(dst, NULL);
-    char pattern[FE_PATH_MAX + 8];
-    snprintf(pattern, sizeof(pattern), "%s\\*", src);
-    WIN32_FIND_DATAA fd;
-    HANDLE h = FindFirstFileA(pattern, &fd);
+    if (!(attr & FILE_ATTRIBUTE_DIRECTORY)) return CopyFileW(src, dst, FALSE) ? true : false;
+    CreateDirectoryW(dst, NULL);
+    wchar_t pattern[FE_PATH_MAX + 8];
+    _snwprintf(pattern, FE_PATH_MAX + 8, L"%ls\\*", src);
+    WIN32_FIND_DATAW fd;
+    HANDLE h = FindFirstFileW(pattern, &fd);
     if (h == INVALID_HANDLE_VALUE) return true;
     bool ok = true;
     do {
-        if (strcmp(fd.cFileName, ".") == 0 || strcmp(fd.cFileName, "..") == 0) continue;
-        char csrc[FE_PATH_MAX], cdst[FE_PATH_MAX];
-        snprintf(csrc, sizeof(csrc), "%s\\%s", src, fd.cFileName);
-        snprintf(cdst, sizeof(cdst), "%s\\%s", dst, fd.cFileName);
+        if (wcscmp(fd.cFileName, L".") == 0 || wcscmp(fd.cFileName, L"..") == 0) continue;
+        wchar_t csrc[FE_PATH_MAX], cdst[FE_PATH_MAX];
+        _snwprintf(csrc, FE_PATH_MAX, L"%ls\\%ls", src, fd.cFileName);
+        _snwprintf(cdst, FE_PATH_MAX, L"%ls\\%ls", dst, fd.cFileName);
         if (!win_copy_recursive(csrc, cdst)) ok = false;
-    } while (FindNextFileA(h, &fd));
+    } while (FindNextFileW(h, &fd));
     FindClose(h);
     return ok;
 }
@@ -636,14 +1022,15 @@ bool fe_copy_item(QudsString src_path, QudsString dst_path) {
     const char *s = quds_str_cstr(&src_path);
     const char *d = quds_str_cstr(&dst_path);
     if (!s || !d || !s[0] || !d[0] || strcmp(s, d) == 0) return false;
-    return win_copy_recursive(s, d);
+    wchar_t ws[FE_PATH_MAX], wd[FE_PATH_MAX];
+    utf8_to_wide(s, ws, FE_PATH_MAX);
+    utf8_to_wide(d, wd, FE_PATH_MAX);
+    return win_copy_recursive(ws, wd);
 }
 
 bool fe_move_item(QudsString src_path, QudsString dst_path) {
     if (fe_rename_item(src_path, dst_path)) return true;
-    if (fe_copy_item(src_path, dst_path)) {
-        return fe_delete_item(src_path);
-    }
+    if (fe_copy_item(src_path, dst_path)) return fe_delete_item(src_path);
     return false;
 }
 
@@ -651,8 +1038,16 @@ bool fe_open_item(QudsString path) {
     if (g_fe.headless) return false;
     const char *p = quds_str_cstr(&path);
     if (!p || !p[0]) return false;
-    HINSTANCE res = ShellExecuteA(NULL, "open", p, NULL, NULL, SW_SHOWNORMAL);
+    wchar_t wp[FE_PATH_MAX];
+    utf8_to_wide(p, wp, FE_PATH_MAX);
+    HINSTANCE res = ShellExecuteW(NULL, L"open", wp, NULL, NULL, SW_SHOWNORMAL);
     return ((intptr_t)res) > 32;
+}
+
+static FILE *os_fopen_read(const char *utf8_path) {
+    wchar_t wp[FE_PATH_MAX];
+    utf8_to_wide(utf8_path, wp, FE_PATH_MAX);
+    return _wfopen(wp, L"rb");
 }
 
 void fe_refresh_self_metrics(void) {
@@ -687,9 +1082,180 @@ QudsString fe_platform_name(void) { return fe_make_str("Windows (Win32)"); }
 QudsString fe_path_sep(void)      { return fe_make_str("\\"); }
 
 /* =========================================================================
- * Linux / POSIX Backend (X11 + POSIX dirent/stat/statvfs + /proc)
+ * Linux / POSIX Backend (X11 + Host Fontconfig/FreeType + POSIX)
  * ========================================================================= */
 #else
+
+static bool cstr_is_dir(const char *p) {
+    if (!p || !p[0]) return false;
+    struct stat st;
+    return stat(p, &st) == 0 && S_ISDIR(st.st_mode);
+}
+
+static bool find_host_font_file(const char *pattern_str, char *out_path, size_t out_sz, char *out_fam, size_t fam_sz) {
+    FcConfig *cfg = FcInitLoadConfigAndFonts();
+    if (!cfg) return false;
+    FcPattern *pat = FcNameParse((const FcChar8 *)pattern_str);
+    if (!pat) { FcConfigDestroy(cfg); return false; }
+    FcConfigSubstitute(cfg, pat, FcMatchPattern);
+    FcDefaultSubstitute(pat);
+    FcResult res;
+    FcPattern *match = FcFontMatch(cfg, pat, &res);
+    bool ok = false;
+    if (match) {
+        FcChar8 *file = NULL;
+        FcChar8 *fam = NULL;
+        if (FcPatternGetString(match, FC_FILE, 0, &file) == FcResultMatch && file) {
+            snprintf(out_path, out_sz, "%s", (const char *)file);
+            ok = true;
+        }
+        if (out_fam && fam_sz > 0 && FcPatternGetString(match, FC_FAMILY, 0, &fam) == FcResultMatch && fam) {
+            snprintf(out_fam, fam_sz, "%s", (const char *)fam);
+        }
+        FcPatternDestroy(match);
+    }
+    FcPatternDestroy(pat);
+    FcConfigDestroy(cfg);
+    return ok;
+}
+
+static bool backend_init_surface(void) {
+    g_fe.pixels = (uint32_t *)calloc((size_t)g_fe.width * (size_t)g_fe.height, sizeof(uint32_t));
+    if (!g_fe.pixels) return false;
+
+    snprintf(g_fe.font_name, sizeof(g_fe.font_name), "Linux Host Font");
+    if (FT_Init_FreeType(&g_fe.ft_lib) == 0) {
+        char reg_path[512] = {0}, bold_path[512] = {0}, fam[64] = {0};
+        if (!find_host_font_file("DejaVu Sans:lang=ar", reg_path, sizeof(reg_path), fam, sizeof(fam))) {
+            find_host_font_file("sans-serif:lang=ar", reg_path, sizeof(reg_path), fam, sizeof(fam));
+        }
+        if (!find_host_font_file("DejaVu Sans:bold:lang=ar", bold_path, sizeof(bold_path), NULL, 0)) {
+            find_host_font_file("sans-serif:bold:lang=ar", bold_path, sizeof(bold_path), NULL, 0);
+        }
+        if (reg_path[0] && FT_New_Face(g_fe.ft_lib, reg_path, 0, &g_fe.ft_reg) == 0) {
+            snprintf(g_fe.font_name, sizeof(g_fe.font_name), "%s (FreeType)", fam[0] ? fam : "Host Sans");
+        }
+        if (bold_path[0]) {
+            FT_New_Face(g_fe.ft_lib, bold_path, 0, &g_fe.ft_bold);
+        }
+        if (!g_fe.ft_bold) g_fe.ft_bold = g_fe.ft_reg;
+    }
+    return true;
+}
+
+static void backend_free_surface(void) {
+    for (int i = 0; i < FE_GLYPH_CACHE_N; i++) {
+        free(g_fe.glyph_cache[i].alpha);
+        g_fe.glyph_cache[i].alpha = NULL;
+        g_fe.glyph_cache[i].used = false;
+    }
+    if (g_fe.ft_bold && g_fe.ft_bold != g_fe.ft_reg) FT_Done_Face(g_fe.ft_bold);
+    if (g_fe.ft_reg) FT_Done_Face(g_fe.ft_reg);
+    g_fe.ft_bold = NULL;
+    g_fe.ft_reg = NULL;
+    if (g_fe.ft_lib) { FT_Done_FreeType(g_fe.ft_lib); g_fe.ft_lib = NULL; }
+    free(g_fe.pixels);
+    g_fe.pixels = NULL;
+}
+
+static const FeGlyphSlot *ft_get_glyph(uint32_t cp, int64_t scale, bool bold) {
+    int sc = (scale <= 0) ? 0 : ((scale >= 2) ? 2 : 1);
+    uint32_t key = (cp << 4) | ((uint32_t)sc << 1) | (bold ? 1U : 0U);
+    uint32_t idx = (key * 2654435761U) & (FE_GLYPH_CACHE_N - 1);
+
+    for (int probe = 0; probe < 8; probe++) {
+        FeGlyphSlot *sl = &g_fe.glyph_cache[(idx + (uint32_t)probe) & (FE_GLYPH_CACHE_N - 1)];
+        if (sl->used && sl->key == key) return sl;
+        if (!sl->used) {
+            idx = (idx + (uint32_t)probe) & (FE_GLYPH_CACHE_N - 1);
+            break;
+        }
+    }
+
+    FeGlyphSlot *slot = &g_fe.glyph_cache[idx];
+    free(slot->alpha);
+    memset(slot, 0, sizeof(*slot));
+    slot->key = key;
+    slot->used = true;
+
+    FT_Face face = (bold && g_fe.ft_bold) ? g_fe.ft_bold : g_fe.ft_reg;
+    if (!face) return slot;
+
+    FT_UInt px_h = (sc == 0) ? 11 : ((sc == 2) ? 20 : 13);
+    FT_Set_Pixel_Sizes(face, 0, px_h);
+    if (FT_Load_Char(face, (FT_ULong)cp, FT_LOAD_RENDER) != 0) return slot;
+
+    FT_GlyphSlot g = face->glyph;
+    slot->adv = (int16_t)(g->advance.x >> 6);
+    slot->left = (int16_t)g->bitmap_left;
+    slot->top = (int16_t)g->bitmap_top;
+    slot->w = (uint16_t)g->bitmap.width;
+    slot->h = (uint16_t)g->bitmap.rows;
+    if (slot->w > 0 && slot->h > 0 && g->bitmap.buffer) {
+        size_t sz = (size_t)slot->w * (size_t)slot->h;
+        slot->alpha = (uint8_t *)malloc(sz);
+        if (slot->alpha) {
+            for (uint16_t r = 0; r < slot->h; r++) {
+                memcpy(slot->alpha + (size_t)r * slot->w,
+                       g->bitmap.buffer + (size_t)r * (size_t)abs(g->bitmap.pitch),
+                       slot->w);
+            }
+        }
+    }
+    return slot;
+}
+
+static inline uint32_t blend_px(uint32_t dst, uint32_t src, uint32_t a);
+static inline void put_px_blend(int x, int y, uint32_t c, uint32_t a);
+
+static void draw_text_impl(int64_t x, int64_t y, QudsString text, int64_t rgb, int64_t scale, bool bold) {
+    if (!g_fe.pixels || !g_fe.ft_reg) return;
+    const char *s = quds_str_data(&text);
+    int64_t len = quds_str_len(text);
+    if (len <= 0) return;
+
+    uint32_t vis[512];
+    int n = shape_and_bidi_visual(s, len, vis, 512);
+    if (n <= 0) return;
+
+    uint32_t c = (uint32_t)(rgb & 0x00FFFFFF);
+    int baseline = (scale <= 0) ? 10 : ((scale >= 2) ? 18 : 12);
+    int pen_x = (int)x;
+    int pen_y = (int)y + baseline;
+
+    for (int i = 0; i < n; i++) {
+        const FeGlyphSlot *g = ft_get_glyph(vis[i], scale, bold);
+        if (g->alpha && g->w > 0 && g->h > 0) {
+            int gx0 = pen_x + (int)g->left;
+            int gy0 = pen_y - (int)g->top;
+            for (int yy = 0; yy < (int)g->h; yy++) {
+                int py = gy0 + yy;
+                const uint8_t *row = g->alpha + (size_t)yy * (size_t)g->w;
+                for (int xx = 0; xx < (int)g->w; xx++) {
+                    uint32_t a = row[xx];
+                    if (a > 0) put_px_blend(gx0 + xx, py, c, a);
+                }
+            }
+        }
+        pen_x += (int)g->adv;
+    }
+}
+
+int64_t fe_text_width(QudsString text, int64_t scale) {
+    if (!g_fe.ft_reg) return 0;
+    const char *s = quds_str_data(&text);
+    int64_t len = quds_str_len(text);
+    if (len <= 0) return 0;
+
+    uint32_t vis[512];
+    int n = shape_and_bidi_visual(s, len, vis, 512);
+    int64_t w = 0;
+    for (int i = 0; i < n; i++) {
+        const FeGlyphSlot *g = ft_get_glyph(vis[i], scale, false);
+        w += (int64_t)g->adv;
+    }
+    return w;
+}
 
 static bool backend_open(const char *title) {
     g_fe.dpy = XOpenDisplay(NULL);
@@ -718,7 +1284,6 @@ static bool backend_open(const char *title) {
 
     g_fe.wm_delete = XInternAtom(g_fe.dpy, "WM_DELETE_WINDOW", False);
     XSetWMProtocols(g_fe.dpy, g_fe.win, &g_fe.wm_delete, 1);
-
     XSelectInput(
         g_fe.dpy, g_fe.win,
         ExposureMask | KeyPressMask | ButtonPressMask | ButtonReleaseMask |
@@ -744,9 +1309,7 @@ static void backend_poll(void) {
         XNextEvent(g_fe.dpy, &ev);
         switch (ev.type) {
             case ClientMessage:
-                if ((Atom)ev.xclient.data.l[0] == g_fe.wm_delete) {
-                    g_fe.running = false;
-                }
+                if ((Atom)ev.xclient.data.l[0] == g_fe.wm_delete) g_fe.running = false;
                 break;
             case DestroyNotify:
                 g_fe.running = false;
@@ -816,10 +1379,8 @@ static void backend_poll(void) {
 
 static void backend_present(void) {
     if (!g_fe.dpy || !g_fe.ximg) return;
-    XPutImage(
-        g_fe.dpy, g_fe.win, g_fe.gc, g_fe.ximg,
-        0, 0, 0, 0, (unsigned int)g_fe.width, (unsigned int)g_fe.height
-    );
+    XPutImage(g_fe.dpy, g_fe.win, g_fe.gc, g_fe.ximg,
+              0, 0, 0, 0, (unsigned int)g_fe.width, (unsigned int)g_fe.height);
     XFlush(g_fe.dpy);
 }
 
@@ -850,18 +1411,15 @@ static void os_init_dirs(void) {
     snprintf(g_fe.home_dir, sizeof(g_fe.home_dir), "%s", home);
 
     char cwd[FE_PATH_MAX];
-    if (getcwd(cwd, sizeof(cwd))) {
-        snprintf(g_fe.default_dir, sizeof(g_fe.default_dir), "%s", cwd);
-    } else {
-        snprintf(g_fe.default_dir, sizeof(g_fe.default_dir), "%s", g_fe.home_dir);
-    }
+    if (getcwd(cwd, sizeof(cwd))) snprintf(g_fe.default_dir, sizeof(g_fe.default_dir), "%s", cwd);
+    else snprintf(g_fe.default_dir, sizeof(g_fe.default_dir), "%s", g_fe.home_dir);
 }
 
 void fe_refresh_quick_access(void) {
     g_fe.qa_count = 0;
     add_qa_if_dir("Home", g_fe.home_dir, 0);
 
-    char buf[FE_PATH_MAX];
+    char buf[FE_PATH_MAX + 64];
     snprintf(buf, sizeof(buf), "%s/Desktop", g_fe.home_dir);
     add_qa_if_dir("Desktop", buf, 1);
     snprintf(buf, sizeof(buf), "%s/Documents", g_fe.home_dir);
@@ -922,32 +1480,23 @@ void fe_refresh_drives(void) {
             else if (strcmp(mnt, "/home") == 0) snprintf(label, sizeof(label), "Home Volume (/home)");
             else {
                 const char *base = strrchr(mnt, '/');
-                snprintf(label, sizeof(label), "%s (%s)", (base && base[1]) ? base + 1 : mnt, mnt);
+                snprintf(label, sizeof(label), "%.40s (%.44s)", (base && base[1]) ? base + 1 : mnt, mnt);
             }
             int64_t kind = (strcmp(fstype, "9p") == 0 || strcmp(fstype, "virtiofs") == 0) ? 2 : 0;
             add_linux_drive(label, mnt, fstype, kind);
         }
         fclose(fp);
     }
-    if (g_fe.drive_count == 0) {
-        add_linux_drive("System Root (/)", "/", "ext4", 0);
-    }
-    /* Always show Home & Workspace mounts if distinct or as logical volumes */
-    if (g_fe.drive_count < 2 && g_fe.home_dir[0]) {
-        add_linux_drive("Home Directory", g_fe.home_dir, "ext4", 0);
-    }
+    if (g_fe.drive_count == 0) add_linux_drive("System Root (/)", "/", "ext4", 0);
+    if (g_fe.drive_count < 2 && g_fe.home_dir[0]) add_linux_drive("Home Directory", g_fe.home_dir, "ext4", 0);
     add_linux_drive("Temporary Storage (/tmp)", "/tmp", "tmpfs", 1);
 }
 
 bool fe_list_dir(QudsString path, bool show_hidden) {
     const char *dir = quds_str_cstr(&path);
     if (!dir || !dir[0]) return false;
-
     DIR *dp = opendir(dir);
-    if (!dp) {
-        g_fe.entry_count = 0;
-        return false;
-    }
+    if (!dp) { g_fe.entry_count = 0; return false; }
 
     char clean[FE_PATH_MAX];
     snprintf(clean, sizeof(clean), "%s", dir);
@@ -960,14 +1509,12 @@ bool fe_list_dir(QudsString path, bool show_hidden) {
         if (strcmp(de->d_name, ".") == 0 || strcmp(de->d_name, "..") == 0) continue;
         bool is_hidden = (de->d_name[0] == '.');
         if (!show_hidden && is_hidden) continue;
+
         FeEntry *e = fe_alloc_entry();
         if (!e) break;
         snprintf(e->name, sizeof(e->name), "%s", de->d_name);
-        if (strcmp(clean, "/") == 0) {
-            snprintf(e->path, sizeof(e->path), "/%s", de->d_name);
-        } else {
-            snprintf(e->path, sizeof(e->path), "%s/%s", clean, de->d_name);
-        }
+        if (strcmp(clean, "/") == 0) snprintf(e->path, sizeof(e->path), "/%.250s", de->d_name);
+        else snprintf(e->path, sizeof(e->path), "%.250s/%.250s", clean, de->d_name);
 
         struct stat st;
         if (stat(e->path, &st) == 0) {
@@ -977,15 +1524,9 @@ bool fe_list_dir(QudsString path, bool show_hidden) {
             format_time_str(st.st_mtime, e->mtime_str, sizeof(e->mtime_str));
             snprintf(e->perms_str, sizeof(e->perms_str), "%c%c%c%c%c%c%c%c%c%c",
                      e->is_dir ? 'd' : '-',
-                     (st.st_mode & S_IRUSR) ? 'r' : '-',
-                     (st.st_mode & S_IWUSR) ? 'w' : '-',
-                     (st.st_mode & S_IXUSR) ? 'x' : '-',
-                     (st.st_mode & S_IRGRP) ? 'r' : '-',
-                     (st.st_mode & S_IWGRP) ? 'w' : '-',
-                     (st.st_mode & S_IXGRP) ? 'x' : '-',
-                     (st.st_mode & S_IROTH) ? 'r' : '-',
-                     (st.st_mode & S_IWOTH) ? 'w' : '-',
-                     (st.st_mode & S_IXOTH) ? 'x' : '-');
+                     (st.st_mode & S_IRUSR) ? 'r' : '-', (st.st_mode & S_IWUSR) ? 'w' : '-', (st.st_mode & S_IXUSR) ? 'x' : '-',
+                     (st.st_mode & S_IRGRP) ? 'r' : '-', (st.st_mode & S_IWGRP) ? 'w' : '-', (st.st_mode & S_IXGRP) ? 'x' : '-',
+                     (st.st_mode & S_IROTH) ? 'r' : '-', (st.st_mode & S_IWOTH) ? 'w' : '-', (st.st_mode & S_IXOTH) ? 'x' : '-');
         } else {
             snprintf(e->mtime_str, sizeof(e->mtime_str), "-");
             snprintf(e->perms_str, sizeof(e->perms_str), "----------");
@@ -993,7 +1534,6 @@ bool fe_list_dir(QudsString path, bool show_hidden) {
         e->is_hidden = is_hidden;
         extract_ext_lower(e->name, e->is_dir, e->ext, sizeof(e->ext));
     }
-
     closedir(dp);
     return true;
 }
@@ -1005,12 +1545,7 @@ bool fe_path_exists(QudsString path) {
     return stat(p, &st) == 0;
 }
 
-bool fe_path_is_dir(QudsString path) {
-    const char *p = quds_str_cstr(&path);
-    if (!p || !p[0]) return false;
-    struct stat st;
-    return stat(p, &st) == 0 && S_ISDIR(st.st_mode);
-}
+bool fe_path_is_dir(QudsString path) { return cstr_is_dir(quds_str_cstr(&path)); }
 
 bool fe_mkdir(QudsString path) {
     const char *p = quds_str_cstr(&path);
@@ -1029,16 +1564,14 @@ static bool posix_delete_recursive(const char *path) {
     if (!path || strcmp(path, "/") == 0 || strcmp(path, "/home") == 0) return false;
     struct stat st;
     if (lstat(path, &st) != 0) return false;
-    if (!S_ISDIR(st.st_mode)) {
-        return unlink(path) == 0;
-    }
+    if (!S_ISDIR(st.st_mode)) return unlink(path) == 0;
     DIR *dp = opendir(path);
     if (dp) {
         struct dirent *de;
         while ((de = readdir(dp)) != NULL) {
             if (strcmp(de->d_name, ".") == 0 || strcmp(de->d_name, "..") == 0) continue;
             char child[FE_PATH_MAX];
-            snprintf(child, sizeof(child), "%s/%s", path, de->d_name);
+            snprintf(child, sizeof(child), "%.250s/%.250s", path, de->d_name);
             posix_delete_recursive(child);
         }
         closedir(dp);
@@ -1056,10 +1589,7 @@ static bool posix_copy_file(const char *src, const char *dst, mode_t mode) {
     int in_fd = open(src, O_RDONLY);
     if (in_fd < 0) return false;
     int out_fd = open(dst, O_WRONLY | O_CREAT | O_TRUNC, mode & 0777);
-    if (out_fd < 0) {
-        close(in_fd);
-        return false;
-    }
+    if (out_fd < 0) { close(in_fd); return false; }
     char buf[16384];
     ssize_t n;
     bool ok = true;
@@ -1081,9 +1611,7 @@ static bool posix_copy_file(const char *src, const char *dst, mode_t mode) {
 static bool posix_copy_recursive(const char *src, const char *dst) {
     struct stat st;
     if (stat(src, &st) != 0) return false;
-    if (!S_ISDIR(st.st_mode)) {
-        return posix_copy_file(src, dst, st.st_mode);
-    }
+    if (!S_ISDIR(st.st_mode)) return posix_copy_file(src, dst, st.st_mode);
     if (mkdir(dst, st.st_mode & 0777) != 0 && errno != EEXIST) return false;
     DIR *dp = opendir(src);
     if (!dp) return false;
@@ -1092,8 +1620,8 @@ static bool posix_copy_recursive(const char *src, const char *dst) {
     while ((de = readdir(dp)) != NULL) {
         if (strcmp(de->d_name, ".") == 0 || strcmp(de->d_name, "..") == 0) continue;
         char csrc[FE_PATH_MAX], cdst[FE_PATH_MAX];
-        snprintf(csrc, sizeof(csrc), "%s/%s", src, de->d_name);
-        snprintf(cdst, sizeof(cdst), "%s/%s", dst, de->d_name);
+        snprintf(csrc, sizeof(csrc), "%.250s/%.250s", src, de->d_name);
+        snprintf(cdst, sizeof(cdst), "%.250s/%.250s", dst, de->d_name);
         if (!posix_copy_recursive(csrc, cdst)) ok = false;
     }
     closedir(dp);
@@ -1109,9 +1637,7 @@ bool fe_copy_item(QudsString src_path, QudsString dst_path) {
 
 bool fe_move_item(QudsString src_path, QudsString dst_path) {
     if (fe_rename_item(src_path, dst_path)) return true;
-    if (fe_copy_item(src_path, dst_path)) {
-        return fe_delete_item(src_path);
-    }
+    if (fe_copy_item(src_path, dst_path)) return fe_delete_item(src_path);
     return false;
 }
 
@@ -1127,17 +1653,18 @@ bool fe_open_item(QudsString path) {
     return pid > 0;
 }
 
+static FILE *os_fopen_read(const char *utf8_path) {
+    return fopen(utf8_path, "rb");
+}
+
 void fe_refresh_self_metrics(void) {
     FILE *fp = fopen("/proc/self/status", "r");
     if (fp) {
         char line[256];
         while (fgets(line, sizeof(line), fp)) {
             long val = 0;
-            if (strncmp(line, "VmRSS:", 6) == 0 && sscanf(line + 6, "%ld", &val) == 1) {
-                g_fe.self_rss_kb = (int64_t)val;
-            } else if (strncmp(line, "VmHWM:", 6) == 0 && sscanf(line + 6, "%ld", &val) == 1) {
-                g_fe.self_hwm_kb = (int64_t)val;
-            }
+            if (strncmp(line, "VmRSS:", 6) == 0 && sscanf(line + 6, "%ld", &val) == 1) g_fe.self_rss_kb = (int64_t)val;
+            else if (strncmp(line, "VmHWM:", 6) == 0 && sscanf(line + 6, "%ld", &val) == 1) g_fe.self_hwm_kb = (int64_t)val;
         }
         fclose(fp);
     }
@@ -1151,7 +1678,6 @@ void fe_refresh_self_metrics(void) {
         char *rp = strrchr(buf, ')');
         if (rp) {
             unsigned long ut = 0, st = 0;
-            /* fields after ') ': state(3) ppid(4) pgrp(5) session(6) tty(7) tpgid(8) flags(9) minflt(10) cminflt(11) majflt(12) cmajflt(13) utime(14) stime(15) */
             if (sscanf(rp + 2, "%*c %*d %*d %*d %*d %*d %*u %*u %*u %*u %*u %lu %lu", &ut, &st) == 2) {
                 uint64_t ticks = (uint64_t)ut + (uint64_t)st;
                 long hz = sysconf(_SC_CLK_TCK);
@@ -1175,8 +1701,10 @@ QudsString fe_path_sep(void)      { return fe_make_str("/"); }
 
 #endif
 
+QudsString fe_font_name(void) { return fe_make_str(g_fe.font_name); }
+
 /* =========================================================================
- * Portable Path Utilities, Preview & Folder Child Count
+ * Portable Path Utilities, UTF-8 Preview & Folder Child Count
  * ========================================================================= */
 QudsString fe_parent_path(QudsString path) {
     const char *p = quds_str_cstr(&path);
@@ -1191,22 +1719,16 @@ QudsString fe_parent_path(QudsString path) {
     char *sep2 = strrchr(buf, '/');
     if (sep2 > sep) sep = sep2;
     if (!sep) return fe_make_str(buf);
-    if (sep == buf + 2 && buf[1] == ':') {
-        sep[1] = '\0';
-    } else {
-        *sep = '\0';
-    }
+    if (sep == buf + 2 && buf[1] == ':') sep[1] = '\0';
+    else *sep = '\0';
     return fe_make_str(buf);
 #else
     while (len > 1 && buf[len - 1] == '/') buf[--len] = '\0';
     if (len <= 1) return fe_make_str("/");
     char *sep = strrchr(buf, '/');
     if (!sep) return fe_make_str("/");
-    if (sep == buf) {
-        buf[1] = '\0';
-    } else {
-        *sep = '\0';
-    }
+    if (sep == buf) buf[1] = '\0';
+    else *sep = '\0';
     return fe_make_str(buf);
 #endif
 }
@@ -1219,17 +1741,11 @@ QudsString fe_join_path(QudsString dir, QudsString name) {
     char buf[FE_PATH_MAX];
     size_t dl = strlen(d);
 #if defined(_WIN32)
-    if (dl > 0 && (d[dl - 1] == '\\' || d[dl - 1] == '/')) {
-        snprintf(buf, sizeof(buf), "%s%s", d, n);
-    } else {
-        snprintf(buf, sizeof(buf), "%s\\%s", d, n);
-    }
+    if (dl > 0 && (d[dl - 1] == '\\' || d[dl - 1] == '/')) snprintf(buf, sizeof(buf), "%.250s%.250s", d, n);
+    else snprintf(buf, sizeof(buf), "%.250s\\%.250s", d, n);
 #else
-    if (dl > 0 && d[dl - 1] == '/') {
-        snprintf(buf, sizeof(buf), "%s%s", d, n);
-    } else {
-        snprintf(buf, sizeof(buf), "%s/%s", d, n);
-    }
+    if (dl > 0 && d[dl - 1] == '/') snprintf(buf, sizeof(buf), "%.250s%.250s", d, n);
+    else snprintf(buf, sizeof(buf), "%.250s/%.250s", d, n);
 #endif
     return fe_make_str(buf);
 }
@@ -1237,32 +1753,27 @@ QudsString fe_join_path(QudsString dir, QudsString name) {
 QudsString fe_read_preview(QudsString path, int64_t max_bytes) {
     const char *p = quds_str_cstr(&path);
     if (!p || !p[0]) return fe_make_str("");
-    if (max_bytes <= 0) max_bytes = 1200;
+    if (max_bytes <= 0) max_bytes = 1400;
     if (max_bytes > 2048) max_bytes = 2048;
 
-    FILE *fp = fopen(p, "rb");
+    FILE *fp = os_fopen_read(p);
     if (!fp) return fe_make_str("[Unable to read file]");
     unsigned char raw[2049];
     size_t n = fread(raw, 1, (size_t)max_bytes, fp);
     fclose(fp);
-
     if (n == 0) return fe_make_str("[Empty file — 0 bytes]");
 
-    /* Detect binary content (NUL bytes or high ratio of non-printable bytes) */
-    size_t non_print = 0;
+    /* Detect binary content (NUL bytes or control bytes outside UTF-8 text) */
+    size_t bad_ctrl = 0;
     for (size_t i = 0; i < n; i++) {
         unsigned char c = raw[i];
-        if (c == 0) {
-            non_print = n;
-            break;
-        }
-        if (c < 32 && c != '\n' && c != '\r' && c != '\t') non_print++;
+        if (c == 0) { bad_ctrl = n; break; }
+        if (c < 32 && c != '\n' && c != '\r' && c != '\t') bad_ctrl++;
     }
 
-    char out[2400];
+    char out[2600];
     size_t oi = 0;
-    if (non_print * 10 > n) {
-        /* Clean hex header preview for binary files (ELF / PE / PNG / etc.) */
+    if (bad_ctrl * 12 > n) {
         const char *tag = "Binary file";
         if (n >= 4 && raw[0] == 0x7F && raw[1] == 'E' && raw[2] == 'L' && raw[3] == 'F') tag = "ELF Native Executable";
         else if (n >= 2 && raw[0] == 'M' && raw[1] == 'Z') tag = "Windows PE Executable (MZ)";
@@ -1283,19 +1794,20 @@ QudsString fe_read_preview(QudsString path, int64_t max_bytes) {
         return fe_make_str(out);
     }
 
-    /* Clean text preview (tabs -> 2 spaces, strip CR) */
+    /* Preserve full UTF-8 text (Arabic + Latin + symbols), strip CR, expand TAB */
     for (size_t i = 0; i < n && oi + 4 < sizeof(out); i++) {
         unsigned char c = raw[i];
         if (c == '\r') continue;
         if (c == '\t') {
             out[oi++] = ' ';
             out[oi++] = ' ';
-        } else if (c == '\n' || (c >= 32 && c <= 126)) {
+        } else if (c == '\n' || c >= 32) {
             out[oi++] = (char)c;
-        } else {
-            out[oi++] = '.';
         }
     }
+    /* Ensure we didn't truncate in the middle of a multi-byte UTF-8 sequence */
+    while (oi > 0 && (((unsigned char)out[oi - 1] & 0xC0) == 0x80)) oi--;
+    if (oi > 0 && ((unsigned char)out[oi - 1] >= 0xC0)) oi--;
     out[oi] = '\0';
     return fe_make_str(out);
 }
@@ -1307,19 +1819,18 @@ int64_t fe_dir_child_count(QudsString path) {
 #if defined(_WIN32)
     char pattern[FE_PATH_MAX + 8];
     size_t len = strlen(dir);
-    if (len > 0 && (dir[len - 1] == '\\' || dir[len - 1] == '/')) {
-        snprintf(pattern, sizeof(pattern), "%s*", dir);
-    } else {
-        snprintf(pattern, sizeof(pattern), "%s\\*", dir);
-    }
-    WIN32_FIND_DATAA fd;
-    HANDLE h = FindFirstFileA(pattern, &fd);
+    if (len > 0 && (dir[len - 1] == '\\' || dir[len - 1] == '/')) snprintf(pattern, sizeof(pattern), "%s*", dir);
+    else snprintf(pattern, sizeof(pattern), "%s\\*", dir);
+    wchar_t wpat[FE_PATH_MAX + 8];
+    utf8_to_wide(pattern, wpat, FE_PATH_MAX + 8);
+    WIN32_FIND_DATAW fd;
+    HANDLE h = FindFirstFileW(wpat, &fd);
     if (h == INVALID_HANDLE_VALUE) return 0;
     do {
-        if (strcmp(fd.cFileName, ".") == 0 || strcmp(fd.cFileName, "..") == 0) continue;
+        if (wcscmp(fd.cFileName, L".") == 0 || wcscmp(fd.cFileName, L"..") == 0) continue;
         count++;
         if (count >= 9999) break;
-    } while (FindNextFileA(h, &fd));
+    } while (FindNextFileW(h, &fd));
     FindClose(h);
 #else
     DIR *dp = opendir(dir);
@@ -1343,14 +1854,12 @@ bool fe_init(QudsString title, int64_t width, int64_t height) {
     g_fe.start_ms = fe_now_ms();
     g_fe.width = (int)(width > 320 ? width : 1280);
     g_fe.height = (int)(height > 240 ? height : 780);
-    g_fe.pixels = (uint32_t *)calloc((size_t)g_fe.width * (size_t)g_fe.height, sizeof(uint32_t));
-    if (!g_fe.pixels) return false;
-    g_fe.clip_x0 = 0;
-    g_fe.clip_y0 = 0;
-    g_fe.clip_x1 = g_fe.width;
-    g_fe.clip_y1 = g_fe.height;
+    g_fe.clip_x0 = 0; g_fe.clip_y0 = 0;
+    g_fe.clip_x1 = g_fe.width; g_fe.clip_y1 = g_fe.height;
     g_fe.headless = env_is_headless();
     g_fe.running = true;
+
+    if (!backend_init_surface()) return false;
 
     os_init_dirs();
     fe_refresh_quick_access();
@@ -1368,8 +1877,7 @@ bool fe_init(QudsString title, int64_t width, int64_t height) {
 
 void fe_shutdown(void) {
     if (!g_fe.headless) backend_close();
-    free(g_fe.pixels);
-    g_fe.pixels = NULL;
+    backend_free_surface();
     free(g_fe.entries);
     g_fe.entries = NULL;
     g_fe.entry_count = 0;
@@ -1415,6 +1923,9 @@ void fe_mark_first_frame(void) {
 
 bool fe_save_bmp(QudsString path) {
     if (!g_fe.pixels) return false;
+#if defined(_WIN32)
+    GdiFlush();
+#endif
     const char *p = quds_str_cstr(&path);
     if (!p || !p[0]) return false;
     FILE *fp = fopen(p, "wb");
@@ -1489,7 +2000,7 @@ int64_t fe_poll_key(void) {
 }
 
 /* =========================================================================
- * 2D Drawing Primitives & Anti-aliased Font Renderer
+ * 2D Drawing Primitives
  * ========================================================================= */
 static inline uint32_t blend_px(uint32_t dst, uint32_t src, uint32_t a) {
     uint32_t ia = 255U - a;
@@ -1686,61 +2197,12 @@ void fe_circle_a(int64_t cx, int64_t cy, int64_t r, int64_t rgb, int64_t alpha) 
     }
 }
 
-static const TmFont *pick_font(int64_t scale, bool bold) {
-    if (scale <= 0) return &tm_font_f11;
-    if (scale >= 2) return &tm_font_f20b;
-    return bold ? &tm_font_f13b : &tm_font_f13;
-}
-
-static void draw_text_impl(int64_t x, int64_t y, QudsString text, int64_t rgb, int64_t scale, bool bold) {
-    if (!g_fe.pixels) return;
-    const TmFont *fnt = pick_font(scale, bold);
-    const char *s = quds_str_data(&text);
-    int64_t len = quds_str_len(text);
-    uint32_t c = (uint32_t)(rgb & 0x00FFFFFF);
-    int pen_x = (int)x, pen_y = (int)y;
-    for (int64_t i = 0; i < len; i++) {
-        unsigned char ch = (unsigned char)s[i];
-        if (ch < 32 || ch > 126) ch = '?';
-        const TmGlyph *g = &fnt->glyphs[ch - 32];
-        if (g->w > 0 && g->h > 0) {
-            int gx0 = pen_x + (int)g->xoff;
-            int gy0 = pen_y + (int)g->yoff;
-            const uint8_t *src = &fnt->alpha4[g->offset];
-            int idx = 0;
-            for (int yy = 0; yy < (int)g->h; yy++) {
-                int py = gy0 + yy;
-                for (int xx = 0; xx < (int)g->w; xx++) {
-                    uint8_t byte = src[idx >> 1];
-                    uint8_t a4 = (idx & 1) ? (byte & 0x0F) : (byte >> 4);
-                    idx++;
-                    if (a4 > 0) put_px_blend(gx0 + xx, py, c, (uint32_t)a4 * 17U);
-                }
-            }
-        }
-        pen_x += (int)g->adv;
-    }
-}
-
 void fe_text(int64_t x, int64_t y, QudsString text, int64_t rgb, int64_t scale) {
     draw_text_impl(x, y, text, rgb, scale, false);
 }
 
 void fe_text_bold(int64_t x, int64_t y, QudsString text, int64_t rgb, int64_t scale) {
     draw_text_impl(x, y, text, rgb, scale, true);
-}
-
-int64_t fe_text_width(QudsString text, int64_t scale) {
-    const TmFont *fnt = pick_font(scale, false);
-    const char *s = quds_str_data(&text);
-    int64_t len = quds_str_len(text);
-    int64_t w = 0;
-    for (int64_t i = 0; i < len; i++) {
-        unsigned char ch = (unsigned char)s[i];
-        if (ch < 32 || ch > 126) ch = '?';
-        w += (int64_t)fnt->glyphs[ch - 32].adv;
-    }
-    return w;
 }
 
 /* =========================================================================

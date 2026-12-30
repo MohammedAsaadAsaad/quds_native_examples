@@ -1,6 +1,9 @@
-# Quds File Explorer — Windows 11 Fluent Dark UI, Vector Icons & Formatters (Pure Quds)
+# Quds File Explorer — Windows 11 Fluent Dark UI, Embedded Binary Badge & UTF-8 Formatters
 
 use sys as sys
+
+# Compile-time embedded 20x20 indexed Explorer badge asset (zero heap allocation, .rodata)
+const APP_BADGE = embed_bytes("assets/app_badge.bin")
 
 # =========================================================================
 # Windows 11 File Explorer Fluent Dark Palette
@@ -39,7 +42,7 @@ pub const COL_DANGER_BG    = 0x4A2226
 pub const COL_OK           = 0x47D16C
 
 # =========================================================================
-# Hit Testing & Text Utilities
+# Hit Testing & UTF-8 Safe Text Utilities
 # =========================================================================
 
 pub hit(mx: int, my: int, x: int, y: int, w: int, h: int) -> bool:
@@ -79,45 +82,6 @@ pub fmt_kb_mb(kb: int) -> String:
   mb10 = (kb * 10) / 1024
   return "{mb10 / 10}.{mb10 % 10} MB"
 
-pub file_type_label(is_dir: bool, ext: String) -> String:
-  if is_dir:
-    return "File folder"
-  if ext == "quds":
-    return "Quds Source"
-  if ext == "c":
-    return "C Source"
-  if ext == "h" or ext == "hpp":
-    return "C/C++ Header"
-  if ext == "cpp" or ext == "cc":
-    return "C++ Source"
-  if ext == "rs":
-    return "Rust Source"
-  if ext == "py":
-    return "Python Script"
-  if ext == "sh":
-    return "Shell Script"
-  if ext == "md":
-    return "Markdown Doc"
-  if ext == "txt" or ext == "log":
-    return "Text Document"
-  if ext == "toml" or ext == "yaml" or ext == "yml" or ext == "ini":
-    return "Config File"
-  if ext == "json":
-    return "JSON File"
-  if ext == "png" or ext == "jpg" or ext == "jpeg" or ext == "bmp" or ext == "svg":
-    return "Image File"
-  if ext == "exe" or ext == "dll" or ext == "elf" or ext == "bin" or ext == "so":
-    return "Application"
-  if ext == "zip" or ext == "tar" or ext == "gz" or ext == "xz" or ext == "img":
-    return "Archive / Image"
-  if ext == "pdf":
-    return "PDF Document"
-  if ext == "html" or ext == "css" or ext == "js":
-    return "Web File"
-  if ext.byteLength == 0:
-    return "File"
-  return "{ext.toUpper()} File"
-
 pub ext_color(ext: String) -> int:
   if ext == "quds" or ext == "c" or ext == "h" or ext == "cpp" or ext == "rs" or ext == "py" or ext == "sh":
     return COL_CODE
@@ -131,14 +95,22 @@ pub ext_color(ext: String) -> int:
     return COL_FOLDER
   return COL_DOC
 
+# UTF-8 boundary-safe truncation (never splits a multi-byte Arabic codepoint!)
 pub truncate_text(s: String, max_px: int, scale: int) -> String:
+  if max_px <= 16:
+    return "..."
   if sys.text_width(s, scale) <= max_px:
     return s
   n = s.byteLength
-  if n <= 4:
+  if n <= 3:
     return s
   var cut = n - 1
   while cut > 1:
+    # Step back past UTF-8 continuation bytes (0x80..0xBF)
+    while cut > 1 and s.byteAt(cut) >= 128 and s.byteAt(cut) < 192:
+      cut = cut - 1
+    if cut <= 1:
+      break
     cand = s.slice(0, cut) + "..."
     if sys.text_width(cand, scale) <= max_px:
       return cand
@@ -149,7 +121,6 @@ pub basename_of(path: String) -> String:
   n = path.byteLength
   if n == 0:
     return "This PC"
-  # Trim trailing slash/backslash except root
   var end = n
   while end > 1:
     b = path.byteAt(end - 1)
@@ -171,27 +142,50 @@ pub basename_of(path: String) -> String:
     i = i - 1
   return path.slice(0, end)
 
+# Right-aligned text helper for Arabic RTL labels (accounts for wider bold advance)
+pub draw_text_right(right_x: int, y: int, s: String, rgb: int, scale: int, bold: bool) -> void:
+  w = sys.text_width(s, scale)
+  if bold:
+    bw = (w * 112) / 100 + 2
+    sys.text_bold(right_x - bw, y, s, rgb, scale)
+  else:
+    sys.text(right_x - w, y, s, rgb, scale)
+
 # =========================================================================
-# Authentic Windows 11 File & Folder Vector Icons
+# Embedded Binary App Badge & Vector Icons
 # =========================================================================
 
+pub draw_app_icon(x: int, y: int) -> void:
+  # Renders the 20x20 Explorer badge directly from compile-time embed_bytes("assets/app_badge.bin")
+  var py = 0
+  while py < 20:
+    var px = 0
+    while px < 20:
+      idx = py * 20 + px
+      c = APP_BADGE[idx] to int
+      if c == 1:
+        sys.px(x + px, y + py, COL_FOLDER_BACK)
+      else if c == 2:
+        sys.px(x + px, y + py, COL_FOLDER)
+      else if c == 3:
+        sys.px(x + px, y + py, COL_FOLDER_SHINE)
+      else if c == 4:
+        sys.px(x + px, y + py, COL_ACCENT)
+      else if c == 5:
+        sys.px(x + px, y + py, 0x2684B8)
+      px = px + 1
+    py = py + 1
+
 pub draw_folder_small(x: int, y: int) -> void:
-  # Top folder tab
   sys.rrect(x + 1, y + 2, 7, 4, 1, COL_FOLDER_BACK)
-  # Back sheet
   sys.rrect(x + 1, y + 4, 16, 11, 2, COL_FOLDER_BACK)
-  # Front flap (golden yellow)
   sys.rrect(x + 1, y + 6, 16, 10, 2, COL_FOLDER)
-  # Top highlight line
   sys.rect(x + 2, y + 6, 14, 1, COL_FOLDER_SHINE)
 
 pub draw_folder_large(x: int, y: int) -> void:
-  # 48x40 authentic Windows 11 Fluent folder
   sys.rrect(x + 2, y + 5, 18, 8, 3, COL_FOLDER_BACK)
   sys.rrect(x + 2, y + 10, 44, 30, 4, COL_FOLDER_BACK)
-  # Subtle paper peek inside folder
   sys.rrect(x + 6, y + 12, 36, 6, 1, 0xFFF5D6)
-  # Front rounded golden flap
   sys.rrect(x + 2, y + 16, 44, 26, 4, COL_FOLDER)
   sys.rect(x + 5, y + 16, 38, 2, COL_FOLDER_SHINE)
   sys.rect(x + 5, y + 39, 38, 2, 0xD4A22A)
@@ -200,10 +194,7 @@ pub draw_file_small(x: int, y: int, ext: String) -> void:
   col = ext_color(ext)
   sys.rrect(x + 2, y + 1, 13, 16, 2, 0x2B2B33)
   sys.rrect_outline(x + 2, y + 1, 13, 16, 2, col)
-  # Corner fold
-  sys.rect(x + 11, y + 1, 4, 4, COL_BG)
   sys.rect(x + 10, y + 2, 4, 4, col)
-  # Content lines
   sys.rect(x + 5, y + 8, 7, 1, col)
   sys.rect(x + 5, y + 11, 7, 1, COL_TEXT_SUB)
   sys.rect(x + 5, y + 14, 5, 1, COL_TEXT_MUTED)
@@ -212,9 +203,7 @@ pub draw_file_large(x: int, y: int, ext: String) -> void:
   col = ext_color(ext)
   sys.rrect(x + 6, y + 3, 36, 42, 4, 0x26262E)
   sys.rrect_outline(x + 6, y + 3, 36, 42, 4, col)
-  # Clean top-right accent fold inside border
   sys.rrect(x + 31, y + 5, 9, 9, 2, col)
-  # Extension badge pill
   var tag = ext.toUpper()
   if tag.byteLength == 0:
     tag = "FILE"
@@ -223,7 +212,6 @@ pub draw_file_large(x: int, y: int, ext: String) -> void:
   sys.rrect(x + 10, y + 24, 28, 15, 3, col)
   tw = sys.text_width(tag, 0)
   sys.text_bold(x + 10 + (28 - tw) / 2, y + 26, tag, 0x121418, 0)
-  # Top decorative lines
   sys.rect(x + 11, y + 12, 16, 2, COL_TEXT_SUB)
   sys.rect(x + 11, y + 17, 22, 2, COL_TEXT_MUTED)
 
@@ -234,24 +222,11 @@ pub draw_drive_icon(x: int, y: int, large: bool, accent: int) -> void:
     sys.rect(x + 3, y + 10, 12, 2, 0x22242A)
     sys.rect(x + 13, y + 10, 2, 2, accent)
     return
-  # 44x32 drive icon for This PC cards
   sys.rrect(x + 2, y + 7, 40, 24, 4, 0x333640)
   sys.rrect_outline(x + 2, y + 7, 40, 24, 4, 0x8A92A0)
   sys.rrect(x + 5, y + 10, 34, 10, 2, 0x454A58)
   sys.rect(x + 6, y + 24, 22, 3, 0x1D1F25)
   sys.circle_a(x + 34, y + 25, 2, accent, 255)
-
-pub draw_app_icon(x: int, y: int) -> void:
-  # Windows 11 File Explorer signature taskbar/tab icon
-  sys.rrect(x + 1, y + 2, 8, 4, 1, COL_FOLDER_BACK)
-  sys.rrect(x + 1, y + 4, 18, 13, 2, COL_FOLDER)
-  sys.rect(x + 3, y + 4, 14, 2, COL_FOLDER_SHINE)
-  # Blue bottom stand bar (Windows 11 File Explorer hallmark)
-  sys.rrect(x + 4, y + 15, 12, 4, 1, COL_ACCENT)
-
-# =========================================================================
-# Navigation & Toolbar Icons
-# =========================================================================
 
 pub draw_arrow_left(x: int, y: int, col: int) -> void:
   sys.line(x + 12, y + 7, x + 3, y + 7, col, 2)
@@ -296,7 +271,6 @@ pub draw_qa_icon(kind: int, x: int, y: int) -> void:
   else if kind == 2:
     draw_file_small(x, y, "md")
   else if kind == 3:
-    # Downloads arrow
     sys.line(x + 8, y + 2, x + 8, y + 11, COL_IMG, 2)
     sys.line(x + 8, y + 11, x + 4, y + 7, COL_IMG, 2)
     sys.line(x + 8, y + 11, x + 12, y + 7, COL_IMG, 2)
@@ -308,10 +282,6 @@ pub draw_qa_icon(kind: int, x: int, y: int) -> void:
     sys.line(x + 9, y + 8, x + 13, y + 12, COL_IMG, 1)
   else:
     draw_folder_small(x, y)
-
-# =========================================================================
-# Controls: Toolbar Button, Modal Button, Scrollbar
-# =========================================================================
 
 pub draw_cmd_btn(x: int, y: int, w: int, h: int, label: String, mx: int, my: int, enabled: bool, active: bool, danger: bool) -> bool:
   hovered = enabled and hit(mx, my, x, y, w, h)
