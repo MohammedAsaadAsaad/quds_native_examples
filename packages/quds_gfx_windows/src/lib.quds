@@ -1,72 +1,8 @@
-# Quds Graphics Windows (quds_gfx_windows)
+# Quds Graphics Windows (quds_gfx_windows) — 100% Pure Quds (0 C files, 0 C headers)
 # Dedicated Native Windows Graphics & Host-Styled UI Package (Win32 + DWM + GDI TrueType + Windows 11 Fluent)
 # Shares 100% identical public API with quds_gfx_linux.
 
-extern "C" header "quds_gfx_windows.h":
-  qgfx_init(title: String, width: int, height: int) -> bool
-  qgfx_shutdown() -> void
-  qgfx_is_running() -> bool
-  qgfx_poll_events() -> void
-  qgfx_present() -> void
-  qgfx_sleep_ms(ms: int) -> void
-  qgfx_save_bmp(path: String) -> bool
-  qgfx_set_title(title: String) -> void
-  qgfx_set_window_dark(dark: bool) -> void
-
-  qgfx_width() -> int
-  qgfx_height() -> int
-  qgfx_mouse_x() -> int
-  qgfx_mouse_y() -> int
-  qgfx_mouse_down() -> bool
-  qgfx_mouse_clicked() -> bool
-  qgfx_mouse_double_clicked() -> bool
-  qgfx_mouse_right_clicked() -> bool
-  qgfx_wheel_delta() -> int
-  qgfx_poll_key() -> int
-  qgfx_poll_text() -> String
-  qgfx_key_ctrl() -> bool
-  qgfx_key_shift() -> bool
-  qgfx_key_down(code: int) -> bool
-  qgfx_has_input_event() -> bool
-
-  qgfx_clipboard_get() -> String
-  qgfx_clipboard_set(text: String) -> bool
-
-  qgfx_platform_name() -> String
-  qgfx_style_name() -> String
-  qgfx_font_name() -> String
-  qgfx_mono_font_name() -> String
-
-  qgfx_framebuffer() -> Ptr<u32>
-  qgfx_time_us() -> int
-
-  qgfx_clear(rgb: int) -> void
-  qgfx_px(x: int, y: int, rgb: int) -> void
-  qgfx_rect(x: int, y: int, w: int, h: int, rgb: int) -> void
-  qgfx_rect_a(x: int, y: int, w: int, h: int, rgb: int, alpha: int) -> void
-  qgfx_rect_outline(x: int, y: int, w: int, h: int, rgb: int) -> void
-  qgfx_grad_v(x: int, y: int, w: int, h: int, top_rgb: int, bot_rgb: int) -> void
-  qgfx_grad_h(x: int, y: int, w: int, h: int, left_rgb: int, right_rgb: int) -> void
-  qgfx_rrect(x: int, y: int, w: int, h: int, r: int, rgb: int) -> void
-  qgfx_rrect_a(x: int, y: int, w: int, h: int, r: int, rgb: int, alpha: int) -> void
-  qgfx_rrect_grad_v(x: int, y: int, w: int, h: int, r: int, top_rgb: int, bot_rgb: int) -> void
-  qgfx_rrect_outline(x: int, y: int, w: int, h: int, r: int, rgb: int) -> void
-  qgfx_shadow_rrect(x: int, y: int, w: int, h: int, r: int, spread: int, alpha: int) -> void
-  qgfx_line(x0: int, y0: int, x1: int, y1: int, rgb: int, thickness: int) -> void
-  qgfx_line_a(x0: int, y0: int, x1: int, y1: int, rgb: int, thickness: int, alpha: int) -> void
-  qgfx_circle(cx: int, cy: int, r: int, rgb: int) -> void
-  qgfx_circle_a(cx: int, cy: int, r: int, rgb: int, alpha: int) -> void
-  qgfx_ring_a(cx: int, cy: int, r: int, thickness: int, rgb: int, alpha: int) -> void
-  qgfx_area_column(x: int, y_top: int, y_bot: int, rgb: int, top_alpha: int, bot_alpha: int) -> void
-  qgfx_clip_set(x: int, y: int, w: int, h: int) -> void
-  qgfx_clip_reset() -> void
-
-  qgfx_text_px(x: int, y: int, text: String, rgb: int, px_size: int) -> void
-  qgfx_text_bold_px(x: int, y: int, text: String, rgb: int, px_size: int) -> void
-  qgfx_text_width_px(text: String, px_size: int) -> int
-  qgfx_code_text_px(x: int, y: int, text: String, rgb: int, px_size: int) -> void
-  qgfx_code_text_bold_px(x: int, y: int, text: String, rgb: int, px_size: int) -> void
-  qgfx_code_text_width_px(text: String, px_size: int) -> int
+use backend
 
 # =========================================================================
 # Key & Control Constants (Unified API)

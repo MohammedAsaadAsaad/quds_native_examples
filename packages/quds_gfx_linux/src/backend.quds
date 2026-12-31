@@ -1,0 +1,797 @@
+# Pure-Quds Linux Native Windowing, Event Loop, FreeType2 & Fontconfig Backend
+# ZERO C files, ZERO C headers — calls libX11, libfreetype, libfontconfig directly via headerless extern "C".
+
+use render as r
+use arabic as ar
+
+# =========================================================================
+# Direct Headerless C-ABI Bindings (libc, libX11, libfreetype, libfontconfig)
+# =========================================================================
+
+value class Timespec:
+  tv_sec: c_long = 0
+  tv_nsec: c_long = 0
+
+union XEvent:
+  kind: c_int
+  pad: [c_long; 24]
+  raw: [u8; 192]
+
+extern "C":
+  # libc
+  calloc(nmemb: usize, size: usize) -> Ptr<void>
+  free(ptr: Ptr<void>) -> void
+  memcpy(dst: Ptr<void>, src: Ptr<void>, n: usize) -> Ptr<void>
+  usleep(usec: c_uint) -> c_int
+  clock_gettime(clk_id: c_int, tp: Ptr<Timespec>) -> c_int
+
+  # libX11
+  XOpenDisplay(name: Ptr<u8>) -> Ptr<void>
+  XCloseDisplay(dpy: Ptr<void>) -> c_int
+  XDefaultScreen(dpy: Ptr<void>) -> c_int
+  XRootWindow(dpy: Ptr<void>, scr: c_int) -> c_ulong
+  XDefaultVisual(dpy: Ptr<void>, scr: c_int) -> Ptr<void>
+  XDefaultDepth(dpy: Ptr<void>, scr: c_int) -> c_int
+  XDefaultGC(dpy: Ptr<void>, scr: c_int) -> Ptr<void>
+  XCreateSimpleWindow(dpy: Ptr<void>, parent: c_ulong, x: c_int, y: c_int, w: c_uint, h: c_uint, bw: c_uint, border: c_ulong, bg: c_ulong) -> c_ulong
+  XSelectInput(dpy: Ptr<void>, win: c_ulong, mask: c_long) -> c_int
+  XInternAtom(dpy: Ptr<void>, name: Ptr<u8>, only_if_exists: c_int) -> c_ulong
+  XSetWMProtocols(dpy: Ptr<void>, win: c_ulong, protocols: Ptr<c_ulong>, count: c_int) -> c_int
+  XChangeProperty(dpy: Ptr<void>, win: c_ulong, prop: c_ulong, ptype: c_ulong, fmt: c_int, mode: c_int, data: Ptr<u8>, nelems: c_int) -> c_int
+  XStoreName(dpy: Ptr<void>, win: c_ulong, name: Ptr<u8>) -> c_int
+  XMapWindow(dpy: Ptr<void>, win: c_ulong) -> c_int
+  XFlush(dpy: Ptr<void>) -> c_int
+  XPending(dpy: Ptr<void>) -> c_int
+  XNextEvent(dpy: Ptr<void>, ev: Ptr<XEvent>) -> c_int
+  XLookupKeysym(kev: Ptr<void>, idx: c_int) -> c_ulong
+  XLookupString(kev: Ptr<void>, buf: Ptr<u8>, cap: c_int, ks: Ptr<c_ulong>, status: Ptr<void>) -> c_int
+  XCreateImage(dpy: Ptr<void>, vis: Ptr<void>, depth: c_uint, fmt: c_int, offset: c_int, data: Ptr<u8>, w: c_uint, h: c_uint, pad: c_int, bpl: c_int) -> Ptr<void>
+  XPutImage(dpy: Ptr<void>, d: c_ulong, gc: Ptr<void>, img: Ptr<void>, sx: c_int, sy: c_int, dx: c_int, dy: c_int, w: c_uint, h: c_uint) -> c_int
+  XDestroyWindow(dpy: Ptr<void>, win: c_ulong) -> c_int
+  XFree(ptr: Ptr<void>) -> c_int
+
+  # libfontconfig
+  FcInit() -> c_int
+  FcNameParse(name: Ptr<u8>) -> Ptr<void>
+  FcConfigSubstitute(cfg: Ptr<void>, pat: Ptr<void>, kind: c_int) -> c_int
+  FcDefaultSubstitute(pat: Ptr<void>) -> void
+  FcFontMatch(cfg: Ptr<void>, pat: Ptr<void>, res: Ptr<c_int>) -> Ptr<void>
+  FcPatternGetString(pat: Ptr<void>, obj: Ptr<u8>, n: c_int, out: Ptr<Ptr<u8>>) -> c_int
+  FcPatternDestroy(pat: Ptr<void>) -> void
+
+  # libfreetype
+  FT_Init_FreeType(lib: Ptr<Ptr<void>>) -> c_int
+  FT_Done_FreeType(lib: Ptr<void>) -> c_int
+  FT_New_Face(lib: Ptr<void>, path: Ptr<u8>, idx: c_long, face: Ptr<Ptr<void>>) -> c_int
+  FT_Done_Face(face: Ptr<void>) -> c_int
+  FT_Set_Pixel_Sizes(face: Ptr<void>, w: c_uint, h: c_uint) -> c_int
+  FT_Get_Char_Index(face: Ptr<void>, cp: c_ulong) -> c_uint
+  FT_Load_Glyph(face: Ptr<void>, gidx: c_uint, flags: i32) -> c_int
+
+# =========================================================================
+# Constants & State
+# =========================================================================
+
+const X_KEY_PRESS       = 2
+const X_KEY_RELEASE     = 3
+const X_BUTTON_PRESS    = 4
+const X_BUTTON_RELEASE  = 5
+const X_MOTION_NOTIFY   = 6
+const X_EXPOSE          = 12
+const X_CONFIGURE       = 22
+const X_CLIENT_MESSAGE  = 33
+
+const X_ZPIXMAP: c_int  = 2
+const X_PROP_REPLACE: c_int = 0
+const X_EVENT_MASK: c_long = 0x0002804F  # Exposure|KeyPress|KeyRelease|ButtonPress|ButtonRelease|PointerMotion|StructureNotify
+
+# FT_LOAD_RENDER (1<<2) | FT_LOAD_TARGET_LIGHT (1<<16)
+const FT_LOAD_FLAGS: i32 = 65540
+
+const KEY_Q_CAP         = 64
+const GLYPH_CACHE_CAP   = 4096
+
+value class GlyphSlot:
+  key: u64 = 0
+  w: i32 = 0
+  h: i32 = 0
+  left: i32 = 0
+  top: i32 = 0
+  adv: i32 = 0
+  alpha: Ptr<u8> = null
+
+static var g_running: bool = false
+static var g_dpy: Ptr<void> = null
+static var g_win: c_ulong = 0
+static var g_gc: Ptr<void> = null
+static var g_visual: Ptr<void> = null
+static var g_depth: c_int = 24
+static var g_ximg: Ptr<void> = null
+static var g_wm_delete: c_ulong = 0
+static var g_pixels: Ptr<u32> = null
+static var g_w: int = 0
+static var g_h: int = 0
+
+static var g_mx: int = 0
+static var g_my: int = 0
+static var g_mdown: bool = false
+static var g_prev_mdown: bool = false
+static var g_mclicked: bool = false
+static var g_mdblclick: bool = false
+static var g_last_click_us: int = 0
+static var g_last_click_x: int = 0
+static var g_last_click_y: int = 0
+static var g_mrdown: bool = false
+static var g_prev_mrdown: bool = false
+static var g_mrclicked: bool = false
+static var g_wheel: int = 0
+static var g_ctrl: bool = false
+static var g_shift: bool = false
+static var g_had_input: bool = false
+
+static var g_key_q: [int; 64] = [0; 64]
+static var g_key_head: int = 0
+static var g_key_tail: int = 0
+static var g_keys_down: [u8; 256] = [0; 256]
+
+static var g_text_q: [u8; 512] = [0; 512]
+static var g_text_len: int = 0
+
+static var g_clip_buf: [u8; 4096] = [0; 4096]
+static var g_clip_len: int = 0
+
+# FreeType2 handles (0=UI reg, 1=UI bold, 2=Mono reg, 3=Mono bold, 4=Arabic fallback)
+static var g_ft_lib: Ptr<void> = null
+static var g_faces: [Ptr<void>; 5] = [null; 5]
+static var g_face_px: [int; 5] = [0; 5]
+static var g_ui_font_buf: [u8; 128] = [0; 128]
+static var g_mono_font_buf: [u8; 128] = [0; 128]
+
+static var g_gcache: [GlyphSlot; 4096] = [GlyphSlot(); 4096]
+
+# =========================================================================
+# Helpers: Time, Queues, Byte Offset Reads
+# =========================================================================
+
+@noalloc
+public qgfx_time_us() -> int:
+  var ts = Timespec()
+  unsafe:
+    clock_gettime(1, addr_of(ts))
+  return (ts.tv_sec to int) * 1000000 + (ts.tv_nsec to int) / 1000
+
+@noalloc
+push_key(code: int) -> void:
+  nxt = (g_key_tail + 1) % KEY_Q_CAP
+  if nxt != g_key_head:
+    g_key_q[g_key_tail] = code
+    g_key_tail = nxt
+
+@noalloc
+push_text_byte(b: u8) -> void:
+  if g_text_len < 510:
+    g_text_q[g_text_len] = b
+    g_text_len = g_text_len + 1
+
+@noalloc
+read_i32_at(base: Ptr<u8>, off: int) -> i32:
+  unsafe:
+    return (base.offset(off) to Ptr<i32>).read()
+
+@noalloc
+read_u32_at(base: Ptr<u8>, off: int) -> u32:
+  unsafe:
+    return (base.offset(off) to Ptr<u32>).read()
+
+@noalloc
+read_clong_at(base: Ptr<u8>, off: int) -> c_long:
+  unsafe:
+    return (base.offset(off) to Ptr<c_long>).read()
+
+@noalloc
+read_ptr_at(base: Ptr<u8>, off: int) -> Ptr<u8>:
+  unsafe:
+    return (base.offset(off) to Ptr<Ptr<u8>>).read()
+
+copy_cstr_to_buf(src: Ptr<u8>, dst: Ptr<u8>, cap: int) -> void:
+  if src == null or cap <= 1:
+    return
+  unsafe:
+    var i = 0
+    while i < cap - 1:
+      ch = src.offset(i).read()
+      dst.offset(i).write(ch)
+      if ch == 0:
+        return
+      i = i + 1
+    dst.offset(cap - 1).write(0)
+
+# =========================================================================
+# Fontconfig & FreeType2 Host Font Discovery
+# =========================================================================
+
+fc_find_font(pattern_str: String) -> String:
+  unsafe:
+    pat = FcNameParse(pattern_str.asCStr())
+    if pat == null:
+      return ""
+    FcConfigSubstitute(null, pat, 0)
+    FcDefaultSubstitute(pat)
+    var res: c_int = 0
+    matched = FcFontMatch(null, pat, addr_of(res))
+    var out = ""
+    if matched != null:
+      var fptr: Ptr<u8> = null
+      if FcPatternGetString(matched, "file".asCStr(), 0, addr_of(fptr)) == 0 and fptr != null:
+        out = cstr_to_string(fptr)
+      FcPatternDestroy(matched)
+    FcPatternDestroy(pat)
+    return out
+
+load_ft_face(slot: int, pat: String) -> bool:
+  if g_ft_lib == null:
+    return false
+  path = fc_find_font(pat)
+  if path.byteLength <= 0:
+    return false
+  unsafe:
+    var face: Ptr<void> = null
+    if FT_New_Face(g_ft_lib, path.asCStr(), 0, addr_of(face)) == 0 and face != null:
+      g_faces[slot] = face
+      g_face_px[slot] = 0
+      return true
+  return false
+
+init_fonts() -> void:
+  unsafe:
+    if FT_Init_FreeType(addr_of(g_ft_lib)) != 0:
+      return
+    FcInit()
+  load_ft_face(0, "sans-serif:style=Regular")
+  if g_faces[0] == null:
+    load_ft_face(0, "DejaVu Sans")
+  load_ft_face(1, "sans-serif:style=Bold")
+  if g_faces[1] == null:
+    g_faces[1] = g_faces[0]
+  load_ft_face(2, "monospace:style=Regular")
+  if g_faces[2] == null:
+    g_faces[2] = g_faces[0]
+  load_ft_face(3, "monospace:style=Bold")
+  if g_faces[3] == null:
+    g_faces[3] = g_faces[2]
+  load_ft_face(4, "sans-serif:lang=ar")
+  if g_faces[4] == null:
+    load_ft_face(4, "DejaVu Sans")
+
+  # Extract host family names directly from FT_FaceRec.family_name (offset 40)
+  unsafe:
+    if g_faces[0] != null:
+      fn0 = read_ptr_at(g_faces[0] to Ptr<u8>, 40)
+      copy_cstr_to_buf(fn0, g_ui_font_buf.asPtr(), 128)
+    if g_faces[2] != null:
+      fn2 = read_ptr_at(g_faces[2] to Ptr<u8>, 40)
+      copy_cstr_to_buf(fn2, g_mono_font_buf.asPtr(), 128)
+
+clear_glyph_cache() -> void:
+  unsafe:
+    for i in 0..<GLYPH_CACHE_CAP:
+      if (g_gcache[i].alpha to int) != 0:
+        free(g_gcache[i].alpha to Ptr<void>)
+        g_gcache[i].alpha = null
+      g_gcache[i].key = 0
+
+@noalloc
+fetch_glyph(face_id: int, cp: u32, px_size: int) -> int:
+  var fid = face_id
+  if fid < 0 or fid > 4:
+    fid = 0
+  if g_faces[fid] == null:
+    fid = 0
+  if g_faces[fid] == null:
+    return -1
+  var px = px_size
+  if px < 8:
+    px = 8
+  if px > 96:
+    px = 96
+
+  key = ((fid to u64) << 40) | ((px to u64) << 32) | (cp to u64)
+  h = ((key ^ (key >> 17)) * (2654435761 to u64)) & ((GLYPH_CACHE_CAP - 1) to u64)
+  idx = h to int
+  if g_gcache[idx].key == key and key != 0:
+    return idx
+
+  # Pick fallback face if glyph missing in primary face
+  var use_fid = fid
+  unsafe:
+    var gidx = FT_Get_Char_Index(g_faces[use_fid], cp to c_ulong)
+    if gidx == 0 and g_faces[4] != null:
+      gidx2 = FT_Get_Char_Index(g_faces[4], cp to c_ulong)
+      if gidx2 != 0:
+        use_fid = 4
+        gidx = gidx2
+    if gidx == 0 and g_faces[0] != null and use_fid != 0:
+      gidx = FT_Get_Char_Index(g_faces[0], cp to c_ulong)
+      use_fid = 0
+
+    face = g_faces[use_fid]
+    if g_face_px[use_fid] != px:
+      FT_Set_Pixel_Sizes(face, 0, px to c_uint)
+      g_face_px[use_fid] = px
+
+    if FT_Load_Glyph(face, gidx, FT_LOAD_FLAGS) != 0:
+      return -1
+
+    # Read FT_FaceRec.glyph (offset 152) -> FT_GlyphSlotRec
+    slot = read_ptr_at(face to Ptr<u8>, 152)
+    if slot == null:
+      return -1
+    adv_x = ((read_clong_at(slot, 128) to int) + 32) >> 6
+    rows = read_u32_at(slot, 152) to int
+    bw = read_u32_at(slot, 156) to int
+    pitch = read_i32_at(slot, 160) to int
+    buf_ptr = read_ptr_at(slot, 168)
+    bleft = read_i32_at(slot, 192) to int
+    btop = read_i32_at(slot, 196) to int
+
+    if (g_gcache[idx].alpha to int) != 0:
+      free(g_gcache[idx].alpha to Ptr<void>)
+      g_gcache[idx].alpha = null
+
+    var abuf: Ptr<u8> = null
+    if bw > 0 and rows > 0 and buf_ptr != null:
+      abuf = calloc((bw * rows) to usize, 1 to usize) to Ptr<u8>
+      if abuf != null:
+        var apitch = pitch
+        if apitch < 0:
+          apitch = -apitch
+        for ry in 0..<rows:
+          src_row = if pitch >= 0: ry * apitch else: (rows - 1 - ry) * apitch
+          memcpy(abuf.offset(ry * bw) to Ptr<void>, buf_ptr.offset(src_row) to Ptr<void>, bw to usize)
+
+    g_gcache[idx].key = key
+    g_gcache[idx].w = bw to i32
+    g_gcache[idx].h = rows to i32
+    g_gcache[idx].left = bleft to i32
+    g_gcache[idx].top = btop to i32
+    g_gcache[idx].adv = adv_x to i32
+    g_gcache[idx].alpha = abuf
+  return idx
+
+draw_text_internal(x: int, y: int, text: String, rgb: int, px_size: int, face_id: int) -> void:
+  if g_pixels == null or text.byteLength <= 0:
+    return
+  vis = ar.shape_visual(text)
+  n = vis.length
+  if n <= 0:
+    return
+  c = (rgb & 0x00FFFFFF) to u32
+  baseline = y + (px_size * 4) / 5
+  var pen_x = x
+  cx0 = r.clip_x0()
+  cy0 = r.clip_y0()
+  cx1 = r.clip_x1()
+  cy1 = r.clip_y1()
+  unsafe:
+    for i in 0..<n:
+      cp = vis[i]
+      gi = fetch_glyph(face_id, cp, px_size)
+      if gi < 0 or gi >= GLYPH_CACHE_CAP:
+        pen_x = pen_x + px_size / 2
+        continue
+      gw = g_gcache[gi].w to int
+      gh = g_gcache[gi].h to int
+      gx0 = pen_x + (g_gcache[gi].left to int)
+      gy0 = baseline - (g_gcache[gi].top to int)
+      abuf = g_gcache[gi].alpha
+      if gw > 0 and gh > 0 and abuf != null:
+        for ry in 0..<gh:
+          py = gy0 + ry
+          if py < cy0 or py >= cy1:
+            continue
+          row_off = py * g_w
+          arow = ry * gw
+          for rx in 0..<gw:
+            px = gx0 + rx
+            if px < cx0 or px >= cx1:
+              continue
+            a = abuf.offset(arow + rx).read() to int
+            if a > 0:
+              p = g_pixels.offset(row_off + px)
+              if a >= 255:
+                p.write(c)
+              else:
+                p.write(r.blend_u32(p.read(), c, a))
+      pen_x = pen_x + (g_gcache[gi].adv to int)
+
+measure_text_internal(text: String, px_size: int, face_id: int) -> int:
+  if text.byteLength <= 0:
+    return 0
+  vis = ar.shape_visual(text)
+  n = vis.length
+  var w = 0
+  for i in 0..<n:
+    gi = fetch_glyph(face_id, vis[i], px_size)
+    if gi >= 0 and gi < GLYPH_CACHE_CAP:
+      w = w + (g_gcache[gi].adv to int)
+    else:
+      w = w + px_size / 2
+  return w
+
+# =========================================================================
+# Framebuffer & X11 Window Lifecycle
+# =========================================================================
+
+alloc_framebuffer(w: int, h: int) -> bool:
+  var nw = w
+  var nh = h
+  if nw < 64:
+    nw = 64
+  if nh < 64:
+    nh = 64
+  unsafe:
+    if g_ximg != null:
+      XFree(g_ximg)
+      g_ximg = null
+    if g_pixels != null:
+      free(g_pixels to Ptr<void>)
+      g_pixels = null
+    g_pixels = calloc((nw * nh) to usize, 4 to usize) to Ptr<u32>
+    if g_pixels == null:
+      return false
+    g_w = nw
+    g_h = nh
+    r.set_surface(g_pixels, nw, nh)
+    if g_dpy != null:
+      g_ximg = XCreateImage(g_dpy, g_visual, g_depth to c_uint, X_ZPIXMAP, 0,
+                            g_pixels to Ptr<u8>, nw to c_uint, nh to c_uint, 32, (nw * 4) to c_int)
+  return true
+
+public qgfx_init(title: String, width: int, height: int) -> bool:
+  init_fonts()
+  unsafe:
+    g_dpy = XOpenDisplay(null)
+    if g_dpy != null:
+      scr = XDefaultScreen(g_dpy)
+      root = XRootWindow(g_dpy, scr)
+      g_visual = XDefaultVisual(g_dpy, scr)
+      g_depth = XDefaultDepth(g_dpy, scr)
+      g_gc = XDefaultGC(g_dpy, scr)
+      g_win = XCreateSimpleWindow(g_dpy, root, 60, 40, width to c_uint, height to c_uint, 0, 0, 0x1E1E1E)
+      XSelectInput(g_dpy, g_win, X_EVENT_MASK)
+      g_wm_delete = XInternAtom(g_dpy, "WM_DELETE_WINDOW".asCStr(), 0)
+      XSetWMProtocols(g_dpy, g_win, addr_of(g_wm_delete), 1)
+      qgfx_set_title(title)
+      XMapWindow(g_dpy, g_win)
+      XFlush(g_dpy)
+  if not alloc_framebuffer(width, height):
+    return false
+  g_running = true
+  return true
+
+public qgfx_shutdown() -> void:
+  clear_glyph_cache()
+  unsafe:
+    if g_ximg != null:
+      XFree(g_ximg)
+      g_ximg = null
+    if g_pixels != null:
+      free(g_pixels to Ptr<void>)
+      g_pixels = null
+    r.set_surface(null, 0, 0)
+    if g_dpy != null:
+      if g_win != 0:
+        XDestroyWindow(g_dpy, g_win)
+        g_win = 0
+      XCloseDisplay(g_dpy)
+      g_dpy = null
+    # Free distinct FT_Face handles
+    for i in 0..<5:
+      f = g_faces[i]
+      if f != null:
+        var seen = false
+        for j in 0..<i:
+          if g_faces[j] == f:
+            seen = true
+        if not seen:
+          FT_Done_Face(f)
+      g_faces[i] = null
+    if g_ft_lib != null:
+      FT_Done_FreeType(g_ft_lib)
+      g_ft_lib = null
+  g_running = false
+
+public qgfx_is_running() -> bool = g_running
+
+public qgfx_set_title(title: String) -> void:
+  if g_dpy == null or g_win == 0:
+    return
+  unsafe:
+    XStoreName(g_dpy, g_win, title.asCStr())
+    net_name = XInternAtom(g_dpy, "_NET_WM_NAME".asCStr(), 0)
+    utf8_str = XInternAtom(g_dpy, "UTF8_STRING".asCStr(), 0)
+    XChangeProperty(g_dpy, g_win, net_name, utf8_str, 8, X_PROP_REPLACE,
+                    title.asCStr(), title.byteLength to c_int)
+    XFlush(g_dpy)
+
+public qgfx_set_window_dark(dark: bool) -> void:
+  # GNOME Adwaita client-side header adapts directly in lib.quds
+  if dark:
+    return
+
+public qgfx_present() -> void:
+  if g_dpy == null or g_win == 0 or g_ximg == null:
+    return
+  unsafe:
+    XPutImage(g_dpy, g_win, g_gc, g_ximg, 0, 0, 0, 0, g_w to c_uint, g_h to c_uint)
+    XFlush(g_dpy)
+
+public qgfx_sleep_ms(ms: int) -> void:
+  if ms <= 0:
+    return
+  unsafe:
+    usleep((ms * 1000) to c_uint)
+
+public qgfx_save_bmp(path: String) -> bool:
+  return r.save_bmp(path)
+
+# Map X11 KeySym -> unified Quds key code
+@noalloc
+map_x11_keysym(ks: int, ctrl: bool) -> int:
+  if ks == 0xFF08:
+    return 8
+  if ks == 0xFF09:
+    return 9
+  if ks == 0xFF0D:
+    return 13
+  if ks == 0xFF1B:
+    return 27
+  if ks == 0xFF52:
+    return 1001
+  if ks == 0xFF54:
+    return 1002
+  if ks == 0xFF55:
+    return 1003
+  if ks == 0xFF56:
+    return 1004
+  if ks == 0xFF51:
+    return 1005
+  if ks == 0xFF53:
+    return 1006
+  if ks == 0xFF50:
+    return 1007
+  if ks == 0xFF57:
+    return 1008
+  if ks == 0xFFBF:
+    return 1010
+  if ks == 0xFFC2:
+    return 1011
+  if ks == 0xFFFF:
+    return 1012
+  if ctrl:
+    if ks == 61 or ks == 43:
+      return 2130
+    if ks == 45:
+      return 2131
+    var lo = ks
+    if lo >= 65 and lo <= 90:
+      lo = lo + 32
+    if lo >= 97 and lo <= 122:
+      return 2000 + lo
+  return 0
+
+public qgfx_poll_events() -> void:
+  g_wheel = 0
+  g_had_input = false
+  g_mdblclick = false
+  g_text_len = 0
+  if g_dpy != null:
+    var ev = XEvent()
+    unsafe:
+      while XPending(g_dpy) > 0:
+        XNextEvent(g_dpy, addr_of(ev))
+        et = ev.kind to int
+        evp = addr_of(ev) to Ptr<u8>
+        if et == X_CLIENT_MESSAGE:
+          msg0 = read_clong_at(evp, 56) to c_ulong
+          if msg0 == g_wm_delete:
+            g_running = false
+        else if et == X_CONFIGURE:
+          nw = read_i32_at(evp, 56) to int
+          nh = read_i32_at(evp, 60) to int
+          if nw > 0 and nh > 0 and (nw != g_w or nh != g_h):
+            alloc_framebuffer(nw, nh)
+            g_had_input = true
+        else if et == X_MOTION_NOTIFY:
+          g_mx = read_i32_at(evp, 64) to int
+          g_my = read_i32_at(evp, 68) to int
+          g_had_input = true
+        else if et == X_BUTTON_PRESS:
+          g_mx = read_i32_at(evp, 64) to int
+          g_my = read_i32_at(evp, 68) to int
+          btn = read_u32_at(evp, 84) to int
+          if btn == 1:
+            g_mdown = true
+            now_us = qgfx_time_us()
+            dx = g_mx - g_last_click_x
+            dy = g_my - g_last_click_y
+            if (now_us - g_last_click_us) < 400000 and dx * dx + dy * dy < 36:
+              g_mdblclick = true
+            g_last_click_us = now_us
+            g_last_click_x = g_mx
+            g_last_click_y = g_my
+          else if btn == 3:
+            g_mrdown = true
+          else if btn == 4:
+            g_wheel = g_wheel + 1
+          else if btn == 5:
+            g_wheel = g_wheel - 1
+          g_had_input = true
+        else if et == X_BUTTON_RELEASE:
+          btn = read_u32_at(evp, 84) to int
+          if btn == 1:
+            g_mdown = false
+          else if btn == 3:
+            g_mrdown = false
+          g_had_input = true
+        else if et == X_KEY_PRESS:
+          st = read_u32_at(evp, 80) to int
+          g_shift = (st & 1) != 0
+          g_ctrl = (st & 4) != 0
+          ks = XLookupKeysym(evp to Ptr<void>, 0) to int
+          if ks >= 0 and ks < 256:
+            g_keys_down[ks] = 1
+          mapped = map_x11_keysym(ks, g_ctrl)
+          if mapped != 0:
+            push_key(mapped)
+          else if not g_ctrl:
+            var tbuf: [u8; 32] = [0; 32]
+            var ks2: c_ulong = 0
+            nch = XLookupString(evp to Ptr<void>, tbuf.asPtr(), 31, addr_of(ks2), null) to int
+            for ci in 0..<nch:
+              b = tbuf[ci] to int
+              if b >= 32:
+                push_text_byte(b to u8)
+                push_key(b)
+          g_had_input = true
+        else if et == X_KEY_RELEASE:
+          ks = XLookupKeysym(evp to Ptr<void>, 0) to int
+          if ks >= 0 and ks < 256:
+            g_keys_down[ks] = 0
+        else if et == X_EXPOSE:
+          g_had_input = true
+  g_mclicked = (not g_prev_mdown) and g_mdown
+  g_mrclicked = (not g_prev_mrdown) and g_mrdown
+  g_prev_mdown = g_mdown
+  g_prev_mrdown = g_mrdown
+
+# =========================================================================
+# Public Input, Platform, Surface & Typography API (100% Pure Quds)
+# =========================================================================
+
+public qgfx_width() -> int = g_w
+public qgfx_height() -> int = g_h
+public qgfx_mouse_x() -> int = g_mx
+public qgfx_mouse_y() -> int = g_my
+public qgfx_mouse_down() -> bool = g_mdown
+public qgfx_mouse_clicked() -> bool = g_mclicked
+public qgfx_mouse_double_clicked() -> bool = g_mdblclick
+public qgfx_mouse_right_clicked() -> bool = g_mrclicked
+public qgfx_wheel_delta() -> int = g_wheel
+public qgfx_key_ctrl() -> bool = g_ctrl
+public qgfx_key_shift() -> bool = g_shift
+public qgfx_has_input_event() -> bool = g_had_input
+public qgfx_framebuffer() -> Ptr<u32> = g_pixels
+
+public qgfx_key_down(code: int) -> bool:
+  if code >= 0 and code < 256:
+    return g_keys_down[code] != 0
+  return false
+
+public qgfx_poll_key() -> int:
+  if g_key_head == g_key_tail:
+    return 0
+  k = g_key_q[g_key_head]
+  g_key_head = (g_key_head + 1) % KEY_Q_CAP
+  return k
+
+public qgfx_poll_text() -> String:
+  if g_text_len <= 0:
+    return ""
+  g_text_q[g_text_len] = 0
+  unsafe:
+    return cstr_to_string(g_text_q.asPtr())
+
+public qgfx_clipboard_get() -> String:
+  if g_clip_len <= 0:
+    return ""
+  g_clip_buf[g_clip_len] = 0
+  unsafe:
+    return cstr_to_string(g_clip_buf.asPtr())
+
+public qgfx_clipboard_set(text: String) -> bool:
+  n = text.byteLength
+  var copy_n = n
+  if copy_n > 4094:
+    copy_n = 4094
+  for i in 0..<copy_n:
+    g_clip_buf[i] = text.byteAt(i) to u8
+  g_clip_buf[copy_n] = 0
+  g_clip_len = copy_n
+  return true
+
+public qgfx_platform_name() -> String = "Linux (X11 + FreeType2)"
+public qgfx_style_name() -> String = "Adwaita"
+
+public qgfx_font_name() -> String:
+  if g_ui_font_buf[0] != 0:
+    unsafe:
+      return cstr_to_string(g_ui_font_buf.asPtr()) + " (FreeType2)"
+  return "System Sans (FreeType2)"
+
+public qgfx_mono_font_name() -> String:
+  if g_mono_font_buf[0] != 0:
+    unsafe:
+      return cstr_to_string(g_mono_font_buf.asPtr()) + " (FreeType2)"
+  return "System Mono (FreeType2)"
+
+# Forward drawing primitives to pure-Quds render module
+public qgfx_clear(rgb: int) -> void:
+  r.clear(rgb)
+public qgfx_px(x: int, y: int, rgb: int) -> void:
+  r.px(x, y, rgb)
+public qgfx_rect(x: int, y: int, w: int, h: int, rgb: int) -> void:
+  r.rect(x, y, w, h, rgb)
+public qgfx_rect_a(x: int, y: int, w: int, h: int, rgb: int, alpha: int) -> void:
+  r.rect_a(x, y, w, h, rgb, alpha)
+public qgfx_rect_outline(x: int, y: int, w: int, h: int, rgb: int) -> void:
+  r.rect_outline(x, y, w, h, rgb)
+public qgfx_grad_v(x: int, y: int, w: int, h: int, top_rgb: int, bot_rgb: int) -> void:
+  r.grad_v(x, y, w, h, top_rgb, bot_rgb)
+public qgfx_grad_h(x: int, y: int, w: int, h: int, left_rgb: int, right_rgb: int) -> void:
+  r.grad_h(x, y, w, h, left_rgb, right_rgb)
+public qgfx_rrect(x: int, y: int, w: int, h: int, rad: int, rgb: int) -> void:
+  r.rrect(x, y, w, h, rad, rgb)
+public qgfx_rrect_a(x: int, y: int, w: int, h: int, rad: int, rgb: int, alpha: int) -> void:
+  r.rrect_a(x, y, w, h, rad, rgb, alpha)
+public qgfx_rrect_grad_v(x: int, y: int, w: int, h: int, rad: int, top_rgb: int, bot_rgb: int) -> void:
+  r.rrect_grad_v(x, y, w, h, rad, top_rgb, bot_rgb)
+public qgfx_rrect_outline(x: int, y: int, w: int, h: int, rad: int, rgb: int) -> void:
+  r.rrect_outline(x, y, w, h, rad, rgb)
+public qgfx_shadow_rrect(x: int, y: int, w: int, h: int, rad: int, spread: int, alpha: int) -> void:
+  r.shadow_rrect(x, y, w, h, rad, spread, alpha)
+public qgfx_line(x0: int, y0: int, x1: int, y1: int, rgb: int, thickness: int) -> void:
+  r.line(x0, y0, x1, y1, rgb, thickness)
+public qgfx_line_a(x0: int, y0: int, x1: int, y1: int, rgb: int, thickness: int, alpha: int) -> void:
+  r.line_a(x0, y0, x1, y1, rgb, thickness, alpha)
+public qgfx_circle(cx: int, cy: int, rad: int, rgb: int) -> void:
+  r.circle(cx, cy, rad, rgb)
+public qgfx_circle_a(cx: int, cy: int, rad: int, rgb: int, alpha: int) -> void:
+  r.circle_a(cx, cy, rad, rgb, alpha)
+public qgfx_ring_a(cx: int, cy: int, rad: int, thickness: int, rgb: int, alpha: int) -> void:
+  r.ring_a(cx, cy, rad, thickness, rgb, alpha)
+public qgfx_area_column(x: int, y_top: int, y_bot: int, rgb: int, top_alpha: int, bot_alpha: int) -> void:
+  r.area_column(x, y_top, y_bot, rgb, top_alpha, bot_alpha)
+public qgfx_clip_set(x: int, y: int, w: int, h: int) -> void:
+  r.clip_set(x, y, w, h)
+public qgfx_clip_reset() -> void:
+  r.clip_reset()
+
+# Host TrueType Typography (0=UI Reg, 1=UI Bold, 2=Mono Reg, 3=Mono Bold)
+public qgfx_text_px(x: int, y: int, text: String, rgb: int, px_size: int) -> void:
+  draw_text_internal(x, y, text, rgb, px_size, 0)
+
+public qgfx_text_bold_px(x: int, y: int, text: String, rgb: int, px_size: int) -> void:
+  draw_text_internal(x, y, text, rgb, px_size, 1)
+
+public qgfx_text_width_px(text: String, px_size: int) -> int:
+  return measure_text_internal(text, px_size, 0)
+
+public qgfx_code_text_px(x: int, y: int, text: String, rgb: int, px_size: int) -> void:
+  draw_text_internal(x, y, text, rgb, px_size, 2)
+
+public qgfx_code_text_bold_px(x: int, y: int, text: String, rgb: int, px_size: int) -> void:
+  draw_text_internal(x, y, text, rgb, px_size, 3)
+
+public qgfx_code_text_width_px(text: String, px_size: int) -> int:
+  return measure_text_internal(text, px_size, 2)

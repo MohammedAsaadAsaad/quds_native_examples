@@ -1,10 +1,8 @@
 [package]
 name = "quds_gfx_windows"
-version = "1.0.0"
+version = "2.0.0"
 lib = "src/lib.quds"
 
 [build]
-include_dirs = ["native"]
-c_sources = ["native/quds_gfx_windows.c"]
 links = ["gdi32", "user32", "dwmapi", "m"]
 ldflags = ["-mwindows"]

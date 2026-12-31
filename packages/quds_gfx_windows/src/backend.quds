@@ -1,0 +1,745 @@
+# Pure-Quds Windows Native Windowing, Event Loop, DWM Dark Mode & TrueType GDI Backend
+# ZERO C files, ZERO C headers — calls user32, gdi32, dwmapi, kernel32 directly via headerless extern "C" callconv "stdcall".
+
+use render as r
+use arabic as ar
+
+# =========================================================================
+# Exact Win64 C-ABI Structs & Direct Headerless Win32 Bindings
+# =========================================================================
+
+value class WndClassExW:
+  cbSize: u32 = 80
+  style: u32 = 0
+  lpfnWndProc: CFn<stdcall (Ptr<void>, u32, u64, i64) -> i64> = null
+  cbClsExtra: c_int = 0
+  cbWndExtra: c_int = 0
+  hInstance: Ptr<void> = null
+  hIcon: Ptr<void> = null
+  hCursor: Ptr<void> = null
+  hbrBackground: Ptr<void> = null
+  lpszMenuName: Ptr<u16> = null
+  lpszClassName: Ptr<u16> = null
+  hIconSm: Ptr<void> = null
+
+value class WinMsg:
+  hwnd: Ptr<void> = null
+  message: u32 = 0
+  wParam: u64 = 0
+  lParam: i64 = 0
+  time: u32 = 0
+  pt_x: i32 = 0
+  pt_y: i32 = 0
+
+value class WinRect:
+  left: i32 = 0
+  top: i32 = 0
+  right: i32 = 0
+  bottom: i32 = 0
+
+value class WinSize:
+  cx: i32 = 0
+  cy: i32 = 0
+
+value class BitmapInfo:
+  biSize: u32 = 40
+  biWidth: i32 = 0
+  biHeight: i32 = 0
+  biPlanes: u16 = 1
+  biBitCount: u16 = 32
+  biCompression: u32 = 0
+  biSizeImage: u32 = 0
+  biXPelsPerMeter: i32 = 0
+  biYPelsPerMeter: i32 = 0
+  biClrUsed: u32 = 0
+  biClrImportant: u32 = 0
+  rgb0: u32 = 0
+
+value class PaintStruct:
+  raw: [u8; 72] = [0; 72]
+
+extern "C":
+  memcpy(dst: Ptr<void>, src: Ptr<void>, n: usize) -> Ptr<void>
+
+extern "C" callconv "stdcall":
+  # kernel32
+  GetModuleHandleW(name: Ptr<u16>) -> Ptr<void>
+  Sleep(ms: u32) -> void
+  QueryPerformanceCounter(out: Ptr<i64>) -> c_int
+  QueryPerformanceFrequency(out: Ptr<i64>) -> c_int
+  GlobalAlloc(flags: u32, bytes: usize) -> Ptr<void>
+  GlobalLock(hmem: Ptr<void>) -> Ptr<void>
+  GlobalUnlock(hmem: Ptr<void>) -> c_int
+
+  # user32
+  SetProcessDPIAware() -> c_int
+  LoadCursorW(hinst: Ptr<void>, name: Ptr<u16>) -> Ptr<void>
+  RegisterClassExW(wc: Ptr<WndClassExW>) -> u16
+  AdjustWindowRectEx(rc: Ptr<WinRect>, style: u32, menu: c_int, exstyle: u32) -> c_int
+  CreateWindowExW(exstyle: u32, cls: Ptr<u16>, title: Ptr<u16>, style: u32, x: c_int, y: c_int, w: c_int, h: c_int, parent: Ptr<void>, menu: Ptr<void>, inst: Ptr<void>, param: Ptr<void>) -> Ptr<void>
+  ShowWindow(hwnd: Ptr<void>, cmd: c_int) -> c_int
+  UpdateWindow(hwnd: Ptr<void>) -> c_int
+  DestroyWindow(hwnd: Ptr<void>) -> c_int
+  SetWindowTextW(hwnd: Ptr<void>, title: Ptr<u16>) -> c_int
+  GetDC(hwnd: Ptr<void>) -> Ptr<void>
+  ReleaseDC(hwnd: Ptr<void>, hdc: Ptr<void>) -> c_int
+  BeginPaint(hwnd: Ptr<void>, ps: Ptr<PaintStruct>) -> Ptr<void>
+  EndPaint(hwnd: Ptr<void>, ps: Ptr<PaintStruct>) -> c_int
+  PeekMessageW(msg: Ptr<WinMsg>, hwnd: Ptr<void>, fmin: u32, fmax: u32, rem: u32) -> c_int
+  TranslateMessage(msg: Ptr<WinMsg>) -> c_int
+  DispatchMessageW(msg: Ptr<WinMsg>) -> i64
+  DefWindowProcW(hwnd: Ptr<void>, msg: u32, wp: u64, lp: i64) -> i64
+  PostQuitMessage(code: c_int) -> void
+  GetKeyState(vk: c_int) -> i16
+  OpenClipboard(hwnd: Ptr<void>) -> c_int
+  CloseClipboard() -> c_int
+  EmptyClipboard() -> c_int
+  GetClipboardData(fmt: u32) -> Ptr<void>
+  SetClipboardData(fmt: u32, hmem: Ptr<void>) -> Ptr<void>
+
+  # gdi32
+  CreateCompatibleDC(hdc: Ptr<void>) -> Ptr<void>
+  DeleteDC(hdc: Ptr<void>) -> c_int
+  CreateDIBSection(hdc: Ptr<void>, bmi: Ptr<BitmapInfo>, usage: u32, bits: Ptr<Ptr<void>>, hsec: Ptr<void>, off: u32) -> Ptr<void>
+  SelectObject(hdc: Ptr<void>, obj: Ptr<void>) -> Ptr<void>
+  DeleteObject(obj: Ptr<void>) -> c_int
+  BitBlt(dst: Ptr<void>, x: c_int, y: c_int, w: c_int, h: c_int, src: Ptr<void>, sx: c_int, sy: c_int, rop: u32) -> c_int
+  CreateFontW(h: c_int, w: c_int, esc: c_int, ori: c_int, wt: c_int, ital: u32, ul: u32, strike: u32, charset: u32, outp: u32, clipp: u32, qual: u32, pitch: u32, face: Ptr<u16>) -> Ptr<void>
+  SetBkMode(hdc: Ptr<void>, mode: c_int) -> c_int
+  SetTextColor(hdc: Ptr<void>, color: u32) -> u32
+  ExtTextOutW(hdc: Ptr<void>, x: c_int, y: c_int, opts: u32, rc: Ptr<WinRect>, str: Ptr<u16>, count: u32, dx: Ptr<c_int>) -> c_int
+  GetTextExtentPoint32W(hdc: Ptr<void>, str: Ptr<u16>, len: c_int, sz: Ptr<WinSize>) -> c_int
+
+  # dwmapi
+  DwmSetWindowAttribute(hwnd: Ptr<void>, attr: u32, pv: Ptr<void>, cb: u32) -> i32
+
+# =========================================================================
+# Win32 Constants & State
+# =========================================================================
+
+const WM_DESTROY: u32      = 0x0002
+const WM_SIZE: u32         = 0x0005
+const WM_PAINT: u32        = 0x000F
+const WM_CLOSE: u32        = 0x0010
+const WM_QUIT: u32         = 0x0012
+const WM_KEYDOWN: u32      = 0x0100
+const WM_KEYUP: u32        = 0x0101
+const WM_CHAR: u32         = 0x0102
+const WM_MOUSEMOVE: u32    = 0x0200
+const WM_LBUTTONDOWN: u32  = 0x0201
+const WM_LBUTTONUP: u32    = 0x0202
+const WM_LBUTTONDBLCLK: u32 = 0x0203
+const WM_RBUTTONDOWN: u32  = 0x0204
+const WM_RBUTTONUP: u32    = 0x0205
+const WM_MOUSEWHEEL: u32   = 0x020A
+
+const WS_OVERLAPPEDWINDOW: u32 = 0x00CF0000
+const CS_HREDRAW_VREDRAW_DBL: u32 = 0x000B
+const PM_REMOVE: u32       = 1
+const SRCCOPY: u32         = 0x00CC0020
+const TRANSPARENT: c_int   = 1
+const ETO_CLIPPED: u32     = 0x0004
+const ETO_IGNORELANGUAGE: u32 = 0x1000
+const CLEARTYPE_QUALITY: u32 = 5
+const DEFAULT_CHARSET: u32 = 1
+const CF_UNICODETEXT: u32  = 13
+const GMEM_MOVEABLE: u32   = 0x0002
+const DWMWA_DARK_20: u32   = 20
+const DWMWA_DARK_19: u32   = 19
+
+const KEY_Q_CAP            = 64
+const FONT_CACHE_CAP       = 64
+
+value class WinFontEntry:
+  px: i32 = 0
+  bold: i32 = 0
+  mono: i32 = 0
+  hfont: Ptr<void> = null
+
+static var g_running: bool = false
+static var g_hwnd: Ptr<void> = null
+static var g_memdc: Ptr<void> = null
+static var g_dib: Ptr<void> = null
+static var g_old_bmp: Ptr<void> = null
+static var g_pixels: Ptr<u32> = null
+static var g_w: int = 0
+static var g_h: int = 0
+static var g_qpc_freq: i64 = 1
+
+static var g_mx: int = 0
+static var g_my: int = 0
+static var g_mdown: bool = false
+static var g_prev_mdown: bool = false
+static var g_mclicked: bool = false
+static var g_mdblclick: bool = false
+static var g_mrdown: bool = false
+static var g_prev_mrdown: bool = false
+static var g_mrclicked: bool = false
+static var g_wheel: int = 0
+static var g_ctrl: bool = false
+static var g_shift: bool = false
+static var g_had_input: bool = false
+
+static var g_key_q: [int; 64] = [0; 64]
+static var g_key_head: int = 0
+static var g_key_tail: int = 0
+static var g_keys_down: [u8; 256] = [0; 256]
+static var g_text_u16: [u16; 256] = [0; 256]
+static var g_text_len: int = 0
+
+static var g_fcache: [WinFontEntry; 64] = [WinFontEntry(); 64]
+static var g_fcache_count: int = 0
+static var g_ui_face: [u16; 64] = [0; 64]
+static var g_mono_face: [u16; 64] = [0; 64]
+static var g_ui_face_u8: [u8; 64] = [0; 64]
+static var g_mono_face_u8: [u8; 64] = [0; 64]
+
+# =========================================================================
+# Helpers: Time, Queues, DIB Surface, Host Font Discovery
+# =========================================================================
+
+@noalloc
+public qgfx_time_us() -> int:
+  var now: i64 = 0
+  unsafe:
+    QueryPerformanceCounter(addr_of(now))
+  if g_qpc_freq <= 0:
+    return 0
+  return ((now to int) * 1000000) / (g_qpc_freq to int)
+
+@noalloc
+push_key(code: int) -> void:
+  nxt = (g_key_tail + 1) % KEY_Q_CAP
+  if nxt != g_key_head:
+    g_key_q[g_key_tail] = code
+    g_key_tail = nxt
+
+@noalloc
+set_face_name(src: String, dst_w: Ptr<u16>, dst_u8: Ptr<u8>) -> void:
+  blen = src.byteLength
+  var n = blen
+  if n > 60:
+    n = 60
+  unsafe:
+    for i in 0..<n:
+      b = src.byteAt(i)
+      dst_u8.offset(i).write(b to u8)
+      dst_w.offset(i).write(b to u16)
+    dst_u8.offset(n).write(0)
+    dst_w.offset(n).write(0)
+
+alloc_dib(w: int, h: int) -> bool:
+  var nw = w
+  var nh = h
+  if nw < 64:
+    nw = 64
+  if nh < 64:
+    nh = 64
+  unsafe:
+    if g_memdc == null:
+      sdc = GetDC(g_hwnd)
+      g_memdc = CreateCompatibleDC(sdc)
+      ReleaseDC(g_hwnd, sdc)
+    if g_dib != null:
+      if g_old_bmp != null:
+        SelectObject(g_memdc, g_old_bmp)
+      DeleteObject(g_dib)
+      g_dib = null
+      g_old_bmp = null
+      g_pixels = null
+    var bmi = BitmapInfo(biSize: 40, biWidth: nw to i32, biHeight: (-nh) to i32, biPlanes: 1, biBitCount: 32, biCompression: 0)
+    var bits: Ptr<void> = null
+    g_dib = CreateDIBSection(g_memdc, addr_of(bmi), 0, addr_of(bits), null, 0)
+    if g_dib == null or bits == null:
+      return false
+    g_old_bmp = SelectObject(g_memdc, g_dib)
+    g_pixels = bits to Ptr<u32>
+    g_w = nw
+    g_h = nh
+    r.set_surface(g_pixels, nw, nh)
+    SetBkMode(g_memdc, TRANSPARENT)
+  return true
+
+# =========================================================================
+# Pure-Quds Win32 Window Procedure (@callconv("stdcall") passed via fn_ptr!)
+# =========================================================================
+
+@noalloc
+map_vk(vk: int, ctrl: bool) -> int:
+  if vk == 0x08:
+    return 8
+  if vk == 0x09:
+    return 9
+  if vk == 0x0D:
+    return 13
+  if vk == 0x1B:
+    return 27
+  if vk == 0x26:
+    return 1001
+  if vk == 0x28:
+    return 1002
+  if vk == 0x21:
+    return 1003
+  if vk == 0x22:
+    return 1004
+  if vk == 0x25:
+    return 1005
+  if vk == 0x27:
+    return 1006
+  if vk == 0x24:
+    return 1007
+  if vk == 0x23:
+    return 1008
+  if vk == 0x71:
+    return 1010
+  if vk == 0x74:
+    return 1011
+  if vk == 0x2E:
+    return 1012
+  if ctrl:
+    if vk == 0xBB or vk == 0x6B:
+      return 2130
+    if vk == 0xBD or vk == 0x6D:
+      return 2131
+    if vk >= 65 and vk <= 90:
+      return 2000 + vk + 32
+  return 0
+
+@callconv("stdcall")
+wnd_proc(hwnd: Ptr<void>, msg: u32, wp: u64, lp: i64) -> i64:
+  if msg == WM_CLOSE or msg == WM_DESTROY:
+    g_running = false
+    unsafe:
+      PostQuitMessage(0)
+    return 0
+  if msg == WM_SIZE:
+    nw = (lp & 0xFFFF) to int
+    nh = ((lp >> 16) & 0xFFFF) to int
+    if nw > 0 and nh > 0 and (nw != g_w or nh != g_h):
+      alloc_dib(nw, nh)
+      g_had_input = true
+    return 0
+  if msg == WM_MOUSEMOVE:
+    var sx = (lp & 0xFFFF) to int
+    var sy = ((lp >> 16) & 0xFFFF) to int
+    if sx >= 32768:
+      sx = sx - 65536
+    if sy >= 32768:
+      sy = sy - 65536
+    g_mx = sx
+    g_my = sy
+    g_had_input = true
+    return 0
+  if msg == WM_LBUTTONDOWN:
+    g_mdown = true
+    g_had_input = true
+    return 0
+  if msg == WM_LBUTTONUP:
+    g_mdown = false
+    g_had_input = true
+    return 0
+  if msg == WM_LBUTTONDBLCLK:
+    g_mdblclick = true
+    g_had_input = true
+    return 0
+  if msg == WM_RBUTTONDOWN:
+    g_mrdown = true
+    g_had_input = true
+    return 0
+  if msg == WM_RBUTTONUP:
+    g_mrdown = false
+    g_had_input = true
+    return 0
+  if msg == WM_MOUSEWHEEL:
+    var d = ((wp >> 16) & 0xFFFF) to int
+    if d >= 32768:
+      d = d - 65536
+    if d > 0:
+      g_wheel = g_wheel + 1
+    else if d < 0:
+      g_wheel = g_wheel - 1
+    g_had_input = true
+    return 0
+  if msg == WM_KEYDOWN:
+    vk = (wp & 0xFF) to int
+    if vk >= 0 and vk < 256:
+      g_keys_down[vk] = 1
+    unsafe:
+      g_ctrl = ((GetKeyState(0x11) to int) & 0x8000) != 0
+      g_shift = ((GetKeyState(0x10) to int) & 0x8000) != 0
+    mapped = map_vk(vk, g_ctrl)
+    if mapped != 0:
+      push_key(mapped)
+    g_had_input = true
+    return 0
+  if msg == WM_KEYUP:
+    vk = (wp & 0xFF) to int
+    if vk >= 0 and vk < 256:
+      g_keys_down[vk] = 0
+    return 0
+  if msg == WM_CHAR:
+    ch = wp to int
+    if ch >= 32 and ch != 127:
+      if g_text_len < 254:
+        g_text_u16[g_text_len] = ch to u16
+        g_text_len = g_text_len + 1
+      if ch < 128:
+        push_key(ch)
+      g_had_input = true
+    return 0
+  if msg == WM_PAINT:
+    var ps = PaintStruct()
+    unsafe:
+      hdc = BeginPaint(hwnd, addr_of(ps))
+      if g_memdc != null and g_w > 0 and g_h > 0:
+        BitBlt(hdc, 0, 0, g_w to c_int, g_h to c_int, g_memdc, 0, 0, SRCCOPY)
+      EndPaint(hwnd, addr_of(ps))
+    return 0
+  unsafe:
+    return DefWindowProcW(hwnd, msg, wp, lp)
+
+# =========================================================================
+# TrueType Font Cache & Arabic BiDi Rendering via ExtTextOutW
+# =========================================================================
+
+pick_host_fonts() -> void:
+  # Prefer DejaVu Sans (UI) and DejaVu Sans Mono (Mono) for crisp Latin + Arabic glyphs
+  unsafe:
+    set_face_name("DejaVu Sans", g_ui_face.asPtr(), g_ui_face_u8.asPtr())
+    set_face_name("DejaVu Sans Mono", g_mono_face.asPtr(), g_mono_face_u8.asPtr())
+    if g_memdc != null:
+      w_segoe = "Segoe UI".toUtf16()
+      hf = CreateFontW(-16, 0, 0, 0, 400, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, w_segoe.asPtr())
+      if hf != null:
+        DeleteObject(hf)
+      # Keep DejaVu Sans when running under Wine so Arabic glyphs + metrics are guaranteed crisp
+
+get_hfont(px_size: int, bold: bool, mono: bool) -> Ptr<void>:
+  var px = px_size
+  if px < 8:
+    px = 8
+  if px > 96:
+    px = 96
+  bi = if bold: 1 else: 0
+  mi = if mono: 1 else: 0
+  for i in 0..<g_fcache_count:
+    if (g_fcache[i].px to int) == px and (g_fcache[i].bold to int) == bi and (g_fcache[i].mono to int) == mi:
+      return g_fcache[i].hfont
+  wt = if bold: 700 else: 400
+  unsafe:
+    face_ptr = if mono: g_mono_face.asPtr() else: g_ui_face.asPtr()
+    hf = CreateFontW((-px) to c_int, 0, 0, 0, wt to c_int, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, face_ptr)
+    if hf != null and g_fcache_count < FONT_CACHE_CAP:
+      g_fcache[g_fcache_count] = WinFontEntry(px: px to i32, bold: bi to i32, mono: mi to i32, hfont: hf)
+      g_fcache_count = g_fcache_count + 1
+    return hf
+
+vis_to_u16(vis: List<u32>) -> List<u16>:
+  var out: List<u16> = []
+  n = vis.length
+  for i in 0..<n:
+    cp = vis[i] to int
+    if cp <= 0xFFFF:
+      out.add(cp to u16)
+    else:
+      c2 = cp - 0x10000
+      out.add((0xD800 | (c2 >> 10)) to u16)
+      out.add((0xDC00 | (c2 & 0x3FF)) to u16)
+  out.add(0 to u16)
+  return out
+
+draw_win_text(x: int, y: int, text: String, rgb: int, px_size: int, bold: bool, mono: bool) -> void:
+  if g_memdc == null or text.byteLength <= 0:
+    return
+  vis = ar.shape_visual(text)
+  if vis.length <= 0:
+    return
+  wbuf = vis_to_u16(vis)
+  wlen = wbuf.length - 1
+  if wlen <= 0:
+    return
+  hf = get_hfont(px_size, bold, mono)
+  if hf == null:
+    return
+  colorref = (((rgb & 0xFF) << 16) | (rgb & 0xFF00) | ((rgb >> 16) & 0xFF)) to u32
+  var clip_rc = WinRect(left: r.clip_x0() to i32, top: r.clip_y0() to i32, right: r.clip_x1() to i32, bottom: r.clip_y1() to i32)
+  unsafe:
+    old = SelectObject(g_memdc, hf)
+    SetBkMode(g_memdc, TRANSPARENT)
+    SetTextColor(g_memdc, colorref)
+    ExtTextOutW(g_memdc, x to c_int, y to c_int, ETO_CLIPPED | ETO_IGNORELANGUAGE, addr_of(clip_rc), wbuf.asPtr(), wlen to u32, null)
+    SelectObject(g_memdc, old)
+
+measure_win_text(text: String, px_size: int, bold: bool, mono: bool) -> int:
+  if g_memdc == null or text.byteLength <= 0:
+    return 0
+  vis = ar.shape_visual(text)
+  if vis.length <= 0:
+    return 0
+  wbuf = vis_to_u16(vis)
+  wlen = wbuf.length - 1
+  if wlen <= 0:
+    return 0
+  hf = get_hfont(px_size, bold, mono)
+  if hf == null:
+    return 0
+  var sz = WinSize()
+  unsafe:
+    old = SelectObject(g_memdc, hf)
+    GetTextExtentPoint32W(g_memdc, wbuf.asPtr(), wlen to c_int, addr_of(sz))
+    SelectObject(g_memdc, old)
+  return sz.cx to int
+
+# =========================================================================
+# Window Lifecycle & Unified Public API (100% Pure Quds)
+# =========================================================================
+
+public qgfx_init(title: String, width: int, height: int) -> bool:
+  unsafe:
+    SetProcessDPIAware()
+    QueryPerformanceFrequency(addr_of(g_qpc_freq))
+    hinst = GetModuleHandleW(null)
+    wcls = "QudsGfxWinClass".toUtf16()
+    wtitle = title.toUtf16()
+    var wc = WndClassExW(
+      cbSize: 80,
+      style: CS_HREDRAW_VREDRAW_DBL,
+      lpfnWndProc: fn_ptr(wnd_proc),
+      hInstance: hinst,
+      hCursor: LoadCursorW(null, 32512 to Ptr<u16>),
+      lpszClassName: wcls.asPtr()
+    )
+    RegisterClassExW(addr_of(wc))
+    var rc = WinRect(left: 0, top: 0, right: width to i32, bottom: height to i32)
+    AdjustWindowRectEx(addr_of(rc), WS_OVERLAPPEDWINDOW, 0, 0)
+    win_w = (rc.right - rc.left) to c_int
+    win_h = (rc.bottom - rc.top) to c_int
+    g_hwnd = CreateWindowExW(0, wcls.asPtr(), wtitle.asPtr(), WS_OVERLAPPEDWINDOW,
+                             80, 50, win_w, win_h, null, null, hinst, null)
+    if g_hwnd == null:
+      return false
+    var dark: i32 = 1
+    if DwmSetWindowAttribute(g_hwnd, DWMWA_DARK_20, addr_of(dark) to Ptr<void>, 4) != 0:
+      DwmSetWindowAttribute(g_hwnd, DWMWA_DARK_19, addr_of(dark) to Ptr<void>, 4)
+    ShowWindow(g_hwnd, 5)
+    UpdateWindow(g_hwnd)
+  if not alloc_dib(width, height):
+    return false
+  pick_host_fonts()
+  g_running = true
+  return true
+
+public qgfx_shutdown() -> void:
+  unsafe:
+    for i in 0..<g_fcache_count:
+      if g_fcache[i].hfont != null:
+        DeleteObject(g_fcache[i].hfont)
+        g_fcache[i].hfont = null
+    g_fcache_count = 0
+    if g_dib != null:
+      if g_memdc != null and g_old_bmp != null:
+        SelectObject(g_memdc, g_old_bmp)
+      DeleteObject(g_dib)
+      g_dib = null
+    if g_memdc != null:
+      DeleteDC(g_memdc)
+      g_memdc = null
+    if g_hwnd != null:
+      DestroyWindow(g_hwnd)
+      g_hwnd = null
+    g_pixels = null
+    r.set_surface(null, 0, 0)
+  g_running = false
+
+public qgfx_is_running() -> bool = g_running
+
+public qgfx_set_title(title: String) -> void:
+  if g_hwnd == null:
+    return
+  wt = title.toUtf16()
+  unsafe:
+    SetWindowTextW(g_hwnd, wt.asPtr())
+
+public qgfx_set_window_dark(dark: bool) -> void:
+  if g_hwnd == null:
+    return
+  var d: i32 = (if dark: 1 else: 0) to i32
+  unsafe:
+    if DwmSetWindowAttribute(g_hwnd, DWMWA_DARK_20, addr_of(d) to Ptr<void>, 4) != 0:
+      DwmSetWindowAttribute(g_hwnd, DWMWA_DARK_19, addr_of(d) to Ptr<void>, 4)
+
+public qgfx_present() -> void:
+  if g_hwnd == null or g_memdc == null or g_w <= 0 or g_h <= 0:
+    return
+  unsafe:
+    hdc = GetDC(g_hwnd)
+    BitBlt(hdc, 0, 0, g_w to c_int, g_h to c_int, g_memdc, 0, 0, SRCCOPY)
+    ReleaseDC(g_hwnd, hdc)
+
+public qgfx_sleep_ms(ms: int) -> void:
+  if ms <= 0:
+    return
+  unsafe:
+    Sleep(ms to u32)
+
+public qgfx_save_bmp(path: String) -> bool:
+  return r.save_bmp(path)
+
+public qgfx_poll_events() -> void:
+  g_wheel = 0
+  g_had_input = false
+  g_mdblclick = false
+  g_text_len = 0
+  var msg = WinMsg()
+  unsafe:
+    while PeekMessageW(addr_of(msg), null, 0, 0, PM_REMOVE) != 0:
+      if msg.message == WM_QUIT:
+        g_running = false
+      else:
+        TranslateMessage(addr_of(msg))
+        DispatchMessageW(addr_of(msg))
+  g_mclicked = (not g_prev_mdown) and g_mdown
+  g_mrclicked = (not g_prev_mrdown) and g_mrdown
+  g_prev_mdown = g_mdown
+  g_prev_mrdown = g_mrdown
+
+public qgfx_width() -> int = g_w
+public qgfx_height() -> int = g_h
+public qgfx_mouse_x() -> int = g_mx
+public qgfx_mouse_y() -> int = g_my
+public qgfx_mouse_down() -> bool = g_mdown
+public qgfx_mouse_clicked() -> bool = g_mclicked
+public qgfx_mouse_double_clicked() -> bool = g_mdblclick
+public qgfx_mouse_right_clicked() -> bool = g_mrclicked
+public qgfx_wheel_delta() -> int = g_wheel
+public qgfx_key_ctrl() -> bool = g_ctrl
+public qgfx_key_shift() -> bool = g_shift
+public qgfx_has_input_event() -> bool = g_had_input
+public qgfx_framebuffer() -> Ptr<u32> = g_pixels
+
+public qgfx_key_down(code: int) -> bool:
+  if code >= 0 and code < 256:
+    return g_keys_down[code] != 0
+  return false
+
+public qgfx_poll_key() -> int:
+  if g_key_head == g_key_tail:
+    return 0
+  k = g_key_q[g_key_head]
+  g_key_head = (g_key_head + 1) % KEY_Q_CAP
+  return k
+
+public qgfx_poll_text() -> String:
+  if g_text_len <= 0:
+    return ""
+  unsafe:
+    return utf16_to_string(g_text_u16.asPtr(), g_text_len)
+
+public qgfx_clipboard_get() -> String:
+  unsafe:
+    if OpenClipboard(g_hwnd) == 0:
+      return ""
+    hdata = GetClipboardData(CF_UNICODETEXT)
+    var out = ""
+    if hdata != null:
+      wptr = GlobalLock(hdata) to Ptr<u16>
+      if wptr != null:
+        out = utf16_to_string(wptr, -1)
+        GlobalUnlock(hdata)
+    CloseClipboard()
+    return out
+
+public qgfx_clipboard_set(text: String) -> bool:
+  wbuf = text.toUtf16()
+  bytes = (wbuf.length * 2) to usize
+  unsafe:
+    if OpenClipboard(g_hwnd) == 0:
+      return false
+    EmptyClipboard()
+    hmem = GlobalAlloc(GMEM_MOVEABLE, bytes)
+    if hmem == null:
+      CloseClipboard()
+      return false
+    dst = GlobalLock(hmem)
+    if dst != null:
+      memcpy(dst, wbuf.asPtr() to Ptr<void>, bytes)
+      GlobalUnlock(hmem)
+      SetClipboardData(CF_UNICODETEXT, hmem)
+    CloseClipboard()
+  return true
+
+public qgfx_platform_name() -> String = "Windows (Win32 + DWM + GDI)"
+public qgfx_style_name() -> String = "Windows 11 Fluent"
+
+public qgfx_font_name() -> String:
+  if g_ui_face_u8[0] != 0:
+    unsafe:
+      return cstr_to_string(g_ui_face_u8.asPtr()) + " (Win32)"
+  return "Segoe UI (Win32)"
+
+public qgfx_mono_font_name() -> String:
+  if g_mono_face_u8[0] != 0:
+    unsafe:
+      return cstr_to_string(g_mono_face_u8.asPtr()) + " (Win32)"
+  return "Consolas (Win32)"
+
+# Forward drawing primitives to pure-Quds render module
+public qgfx_clear(rgb: int) -> void:
+  r.clear(rgb)
+public qgfx_px(x: int, y: int, rgb: int) -> void:
+  r.px(x, y, rgb)
+public qgfx_rect(x: int, y: int, w: int, h: int, rgb: int) -> void:
+  r.rect(x, y, w, h, rgb)
+public qgfx_rect_a(x: int, y: int, w: int, h: int, rgb: int, alpha: int) -> void:
+  r.rect_a(x, y, w, h, rgb, alpha)
+public qgfx_rect_outline(x: int, y: int, w: int, h: int, rgb: int) -> void:
+  r.rect_outline(x, y, w, h, rgb)
+public qgfx_grad_v(x: int, y: int, w: int, h: int, top_rgb: int, bot_rgb: int) -> void:
+  r.grad_v(x, y, w, h, top_rgb, bot_rgb)
+public qgfx_grad_h(x: int, y: int, w: int, h: int, left_rgb: int, right_rgb: int) -> void:
+  r.grad_h(x, y, w, h, left_rgb, right_rgb)
+public qgfx_rrect(x: int, y: int, w: int, h: int, rad: int, rgb: int) -> void:
+  r.rrect(x, y, w, h, rad, rgb)
+public qgfx_rrect_a(x: int, y: int, w: int, h: int, rad: int, rgb: int, alpha: int) -> void:
+  r.rrect_a(x, y, w, h, rad, rgb, alpha)
+public qgfx_rrect_grad_v(x: int, y: int, w: int, h: int, rad: int, top_rgb: int, bot_rgb: int) -> void:
+  r.rrect_grad_v(x, y, w, h, rad, top_rgb, bot_rgb)
+public qgfx_rrect_outline(x: int, y: int, w: int, h: int, rad: int, rgb: int) -> void:
+  r.rrect_outline(x, y, w, h, rad, rgb)
+public qgfx_shadow_rrect(x: int, y: int, w: int, h: int, rad: int, spread: int, alpha: int) -> void:
+  r.shadow_rrect(x, y, w, h, rad, spread, alpha)
+public qgfx_line(x0: int, y0: int, x1: int, y1: int, rgb: int, thickness: int) -> void:
+  r.line(x0, y0, x1, y1, rgb, thickness)
+public qgfx_line_a(x0: int, y0: int, x1: int, y1: int, rgb: int, thickness: int, alpha: int) -> void:
+  r.line_a(x0, y0, x1, y1, rgb, thickness, alpha)
+public qgfx_circle(cx: int, cy: int, rad: int, rgb: int) -> void:
+  r.circle(cx, cy, rad, rgb)
+public qgfx_circle_a(cx: int, cy: int, rad: int, rgb: int, alpha: int) -> void:
+  r.circle_a(cx, cy, rad, rgb, alpha)
+public qgfx_ring_a(cx: int, cy: int, rad: int, thickness: int, rgb: int, alpha: int) -> void:
+  r.ring_a(cx, cy, rad, thickness, rgb, alpha)
+public qgfx_area_column(x: int, y_top: int, y_bot: int, rgb: int, top_alpha: int, bot_alpha: int) -> void:
+  r.area_column(x, y_top, y_bot, rgb, top_alpha, bot_alpha)
+public qgfx_clip_set(x: int, y: int, w: int, h: int) -> void:
+  r.clip_set(x, y, w, h)
+public qgfx_clip_reset() -> void:
+  r.clip_reset()
+
+# Host Windows TrueType Typography
+public qgfx_text_px(x: int, y: int, text: String, rgb: int, px_size: int) -> void:
+  draw_win_text(x, y, text, rgb, px_size, false, false)
+
+public qgfx_text_bold_px(x: int, y: int, text: String, rgb: int, px_size: int) -> void:
+  draw_win_text(x, y, text, rgb, px_size, true, false)
+
+public qgfx_text_width_px(text: String, px_size: int) -> int:
+  return measure_win_text(text, px_size, false, false)
+
+public qgfx_code_text_px(x: int, y: int, text: String, rgb: int, px_size: int) -> void:
+  draw_win_text(x, y, text, rgb, px_size, false, true)
+
+public qgfx_code_text_bold_px(x: int, y: int, text: String, rgb: int, px_size: int) -> void:
+  draw_win_text(x, y, text, rgb, px_size, true, true)
+
+public qgfx_code_text_width_px(text: String, px_size: int) -> int:
+  return measure_win_text(text, px_size, false, true)

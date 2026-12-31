@@ -1,0 +1,318 @@
+# Pure-Quds UTF-8 Decoder, Arabic Contextual Shaper (Presentation Forms-B) & BiDi Reorderer
+# Zero C files, zero external dependencies.
+
+@noalloc
+public is_ar_diacritic(cp: int) -> bool:
+  return (cp >= 0x064B and cp <= 0x065F) or cp == 0x0670 or (cp >= 0x06D6 and cp <= 0x06ED)
+
+@noalloc
+public is_ar_char(cp: int) -> bool:
+  return (cp >= 0x0600 and cp <= 0x06FF) or (cp >= 0x0750 and cp <= 0x077F) or (cp >= 0xFB50 and cp <= 0xFDFF) or (cp >= 0xFE70 and cp <= 0xFEFF)
+
+@noalloc
+public ar_can_right(cp: int) -> bool:
+  if cp == 0x0640:
+    return true
+  return (cp >= 0x0622 and cp <= 0x063A) or (cp >= 0x0641 and cp <= 0x064A) or cp == 0x0671 or cp == 0x067E or cp == 0x0686 or cp == 0x0698 or cp == 0x06A9 or cp == 0x06AF or cp == 0x06CC
+
+@noalloc
+public ar_can_left(cp: int) -> bool:
+  if cp == 0x0640:
+    return true
+  if cp == 0x0622 or cp == 0x0623 or cp == 0x0624 or cp == 0x0625 or cp == 0x0627 or cp == 0x0629:
+    return false
+  if cp == 0x062F or cp == 0x0630 or cp == 0x0631 or cp == 0x0632 or cp == 0x0648 or cp == 0x0649 or cp == 0x0671 or cp == 0x0698:
+    return false
+  return ar_can_right(cp)
+
+# Return [isolated, final, initial, medial] presentation form codepoint for form (0..3)
+@noalloc
+ar_form(cp: int, form: int) -> int:
+  # Dual-joining and right-joining standard Arabic block (U+0621..U+064A)
+  if cp == 0x0621:
+    return 0xFE80
+  if cp == 0x0622:
+    if form == 1:
+      return 0xFE82
+    return 0xFE81
+  if cp == 0x0623:
+    if form == 1:
+      return 0xFE84
+    return 0xFE83
+  if cp == 0x0624:
+    if form == 1:
+      return 0xFE86
+    return 0xFE85
+  if cp == 0x0625:
+    if form == 1:
+      return 0xFE88
+    return 0xFE87
+  if cp == 0x0626:
+    return 0xFE89 + form
+  if cp == 0x0627:
+    if form == 1:
+      return 0xFE8E
+    return 0xFE8D
+  if cp == 0x0628:
+    return 0xFE8F + form
+  if cp == 0x0629:
+    if form == 1:
+      return 0xFE94
+    return 0xFE93
+  if cp == 0x062A:
+    return 0xFE95 + form
+  if cp == 0x062B:
+    return 0xFE99 + form
+  if cp == 0x062C:
+    return 0xFE9D + form
+  if cp == 0x062D:
+    return 0xFEA1 + form
+  if cp == 0x062E:
+    return 0xFEA5 + form
+  if cp == 0x062F:
+    if form == 1:
+      return 0xFEAA
+    return 0xFEA9
+  if cp == 0x0630:
+    if form == 1:
+      return 0xFEAC
+    return 0xFEAB
+  if cp == 0x0631:
+    if form == 1:
+      return 0xFEAE
+    return 0xFEAD
+  if cp == 0x0632:
+    if form == 1:
+      return 0xFEB0
+    return 0xFEAF
+  if cp == 0x0633:
+    return 0xFEB1 + form
+  if cp == 0x0634:
+    return 0xFEB5 + form
+  if cp == 0x0635:
+    return 0xFEB9 + form
+  if cp == 0x0636:
+    return 0xFEBD + form
+  if cp == 0x0637:
+    return 0xFEC1 + form
+  if cp == 0x0638:
+    return 0xFEC5 + form
+  if cp == 0x0639:
+    return 0xFEC9 + form
+  if cp == 0x063A:
+    return 0xFECD + form
+  if cp == 0x0641:
+    return 0xFED1 + form
+  if cp == 0x0642:
+    return 0xFED5 + form
+  if cp == 0x0643:
+    return 0xFED9 + form
+  if cp == 0x0644:
+    return 0xFEDD + form
+  if cp == 0x0645:
+    return 0xFEE1 + form
+  if cp == 0x0646:
+    return 0xFEE5 + form
+  if cp == 0x0647:
+    return 0xFEE9 + form
+  if cp == 0x0648:
+    if form == 1:
+      return 0xFEEE
+    return 0xFEED
+  if cp == 0x0649:
+    if form == 1:
+      return 0xFEF0
+    return 0xFEEF
+  if cp == 0x064A:
+    return 0xFEF1 + form
+  return cp
+
+@noalloc
+mirror_bracket(cp: int) -> int:
+  if cp == 40:
+    return 41
+  if cp == 41:
+    return 40
+  if cp == 91:
+    return 93
+  if cp == 93:
+    return 91
+  if cp == 123:
+    return 125
+  if cp == 125:
+    return 123
+  if cp == 60:
+    return 62
+  if cp == 62:
+    return 60
+  return cp
+
+@noalloc
+is_rtl_neutral(cp: int) -> bool:
+  return cp == 32 or cp == 45 or cp == 47 or cp == 58 or cp == 46 or cp == 44 or cp == 0x060C or cp == 0x061B or cp == 0x061F or cp == 33 or cp == 63 or cp == 40 or cp == 41 or cp == 91 or cp == 93 or cp == 123 or cp == 125 or cp == 0x00B7 or cp == 0x2014 or cp == 0x2013 or cp == 95
+
+@noalloc
+is_ltr_strong(cp: int) -> bool:
+  return (cp >= 65 and cp <= 90) or (cp >= 97 and cp <= 122) or (cp >= 48 and cp <= 57)
+
+# Decode UTF-8 string into visual codepoints (Arabic shaped + BiDi reordered)
+public shape_visual(text: String) -> List<u32>:
+  var raw: List<u32> = []
+  blen = text.byteLength
+  if blen <= 0:
+    return raw
+  var i = 0
+  var has_ar = false
+  while i < blen:
+    c = text.byteAt(i)
+    var cp = 0
+    if c < 0x80:
+      cp = c
+      i = i + 1
+    else if (c & 0xE0) == 0xC0 and i + 1 < blen:
+      cp = ((c & 0x1F) << 6) | (text.byteAt(i + 1) & 0x3F)
+      i = i + 2
+    else if (c & 0xF0) == 0xE0 and i + 2 < blen:
+      cp = ((c & 0x0F) << 12) | ((text.byteAt(i + 1) & 0x3F) << 6) | (text.byteAt(i + 2) & 0x3F)
+      i = i + 3
+    else if (c & 0xF8) == 0xF0 and i + 3 < blen:
+      cp = ((c & 0x07) << 18) | ((text.byteAt(i + 1) & 0x3F) << 12) | ((text.byteAt(i + 2) & 0x3F) << 6) | (text.byteAt(i + 3) & 0x3F)
+      i = i + 4
+    else:
+      cp = 0xFFFD
+      i = i + 1
+    if is_ar_char(cp):
+      has_ar = true
+    raw.add(cp to u32)
+
+  if not has_ar:
+    return raw
+
+  # Step 1: Contextual Arabic shaping + Lam-Alef ligatures
+  n = raw.length
+  var shaped: List<u32> = []
+  var idx = 0
+  while idx < n:
+    cp = raw[idx] to int
+    if is_ar_diacritic(cp):
+      shaped.add(cp to u32)
+      idx = idx + 1
+      continue
+
+    # Find previous non-diacritic char
+    var p = idx - 1
+    while p >= 0 and is_ar_diacritic(raw[p] to int):
+      p = p - 1
+    prev_cp = if p >= 0: raw[p] to int else: 0
+    join_prev = p >= 0 and ar_can_left(prev_cp)
+
+    # Find next non-diacritic char
+    var q = idx + 1
+    while q < n and is_ar_diacritic(raw[q] to int):
+      q = q + 1
+    next_cp = if q < n: raw[q] to int else: 0
+
+    # Lam-Alef ligatures
+    if cp == 0x0644 and q < n:
+      var lig = 0
+      if next_cp == 0x0622:
+        lig = if join_prev: 0xFEF6 else: 0xFEF5
+      else if next_cp == 0x0623:
+        lig = if join_prev: 0xFEF8 else: 0xFEF7
+      else if next_cp == 0x0625:
+        lig = if join_prev: 0xFEFA else: 0xFEF9
+      else if next_cp == 0x0627:
+        lig = if join_prev: 0xFEFC else: 0xFEFB
+      if lig != 0:
+        shaped.add(lig to u32)
+        idx = q + 1
+        continue
+
+    if ar_can_right(cp) and cp != 0x0640:
+      join_next = q < n and ar_can_left(cp) and ar_can_right(next_cp)
+      var form = 0
+      if join_prev and join_next:
+        form = 3
+      else if join_prev:
+        form = 1
+      else if join_next:
+        form = 2
+      shaped.add(ar_form(cp, form) to u32)
+    else:
+      shaped.add(cp to u32)
+    idx = idx + 1
+
+  # Step 2: Detect base paragraph direction from first strong character
+  sn = shaped.length
+  var base_rtl = false
+  for k in 0..<sn:
+    c = shaped[k] to int
+    if is_ar_char(c):
+      base_rtl = true
+      break
+    if is_ltr_strong(c):
+      base_rtl = false
+      break
+
+  if base_rtl:
+    # Full RTL paragraph: reverse overall order, then un-reverse embedded LTR runs
+    var rev: List<u32> = []
+    var k = sn - 1
+    while k >= 0:
+      rev.add(mirror_bracket(shaped[k] to int) to u32)
+      k = k - 1
+    var pos = 0
+    while pos < sn:
+      if is_ltr_strong(rev[pos] to int):
+        start = pos
+        var end_ltr = pos
+        while pos < sn:
+          cc = rev[pos] to int
+          if is_ltr_strong(cc):
+            end_ltr = pos
+            pos = pos + 1
+          else if cc == 32 or cc == 46 or cc == 45 or cc == 95 or cc == 43 or cc == 47 or cc == 58:
+            pos = pos + 1
+          else:
+            break
+        var lo = start
+        var hi = end_ltr
+        while lo < hi:
+          tmp = rev[lo]
+          rev[lo] = rev[hi]
+          rev[hi] = tmp
+          lo = lo + 1
+          hi = hi - 1
+      else:
+        pos = pos + 1
+    return rev
+
+  # Base LTR paragraph with embedded Arabic spans: reverse each contiguous Arabic span
+  var out = shaped
+  var pos = 0
+  while pos < sn:
+    if is_ar_char(out[pos] to int):
+      start = pos
+      var last_ar = pos
+      while pos < sn:
+        cc = out[pos] to int
+        if is_ar_char(cc):
+          last_ar = pos
+          pos = pos + 1
+        else if is_rtl_neutral(cc):
+          pos = pos + 1
+        else:
+          break
+      var lo = start
+      var hi = last_ar
+      while lo < hi:
+        tmp = mirror_bracket(out[lo] to int) to u32
+        out[lo] = mirror_bracket(out[hi] to int) to u32
+        out[hi] = tmp
+        lo = lo + 1
+        hi = hi - 1
+      if lo == hi:
+        out[lo] = mirror_bracket(out[lo] to int) to u32
+    else:
+      pos = pos + 1
+  return out

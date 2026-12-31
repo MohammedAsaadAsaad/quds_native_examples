@@ -1,0 +1,695 @@
+# Pure-Quds Anti-Aliased SDF 2D Vector Renderer & BMP Snapshot Encoder
+# Zero C files, zero external dependencies. Operates directly on a Ptr<u32> XRGB8888 framebuffer.
+
+extern "C":
+  sqrt(x: double) -> double
+  fopen(path: Ptr<u8>, mode: Ptr<u8>) -> Ptr<void>
+  fwrite(ptr: Ptr<void>, size: usize, nmemb: usize, stream: Ptr<void>) -> usize
+  fclose(stream: Ptr<void>) -> c_int
+
+static var g_pixels: Ptr<u32> = null
+static var g_width: int = 0
+static var g_height: int = 0
+static var g_clip_x0: int = 0
+static var g_clip_y0: int = 0
+static var g_clip_x1: int = 0
+static var g_clip_y1: int = 0
+
+public set_surface(pixels: Ptr<u32>, w: int, h: int) -> void:
+  g_pixels = pixels
+  g_width = w
+  g_height = h
+  g_clip_x0 = 0
+  g_clip_y0 = 0
+  g_clip_x1 = w
+  g_clip_y1 = h
+
+public surface_pixels() -> Ptr<u32>:
+  return g_pixels
+
+public surface_width() -> int:
+  return g_width
+
+public surface_height() -> int:
+  return g_height
+
+@noalloc
+public clip_set(x: int, y: int, w: int, h: int) -> void:
+  var x0 = x
+  var y0 = y
+  var x1 = x + w
+  var y1 = y + h
+  if x0 < 0:
+    x0 = 0
+  if y0 < 0:
+    y0 = 0
+  if x1 > g_width:
+    x1 = g_width
+  if y1 > g_height:
+    y1 = g_height
+  if x1 < x0:
+    x1 = x0
+  if y1 < y0:
+    y1 = y0
+  g_clip_x0 = x0
+  g_clip_y0 = y0
+  g_clip_x1 = x1
+  g_clip_y1 = y1
+
+@noalloc
+public clip_reset() -> void:
+  g_clip_x0 = 0
+  g_clip_y0 = 0
+  g_clip_x1 = g_width
+  g_clip_y1 = g_height
+
+@noalloc
+public clip_x0() -> int = g_clip_x0
+@noalloc
+public clip_y0() -> int = g_clip_y0
+@noalloc
+public clip_x1() -> int = g_clip_x1
+@noalloc
+public clip_y1() -> int = g_clip_y1
+
+@noalloc
+public blend_u32(dst: u32, src: u32, a: int) -> u32:
+  if a <= 0:
+    return dst
+  if a >= 255:
+    return src
+  ia = 255 - a
+  dr = ((dst >> 16) & 0xFF) to int
+  dg = ((dst >> 8) & 0xFF) to int
+  db = (dst & 0xFF) to int
+  sr = ((src >> 16) & 0xFF) to int
+  sg = ((src >> 8) & 0xFF) to int
+  sb = (src & 0xFF) to int
+  rr = (sr * a + dr * ia + 127) / 255
+  gg = (sg * a + dg * ia + 127) / 255
+  bb = (sb * a + db * ia + 127) / 255
+  return ((rr << 16) | (gg << 8) | bb) to u32
+
+@noalloc
+public put_px_a(x: int, y: int, rgb: u32, a: int) -> void:
+  if g_pixels == null or a <= 0:
+    return
+  if x < g_clip_x0 or x >= g_clip_x1 or y < g_clip_y0 or y >= g_clip_y1:
+    return
+  unsafe:
+    p = g_pixels.offset(y * g_width + x)
+    if a >= 255:
+      p.write(rgb)
+    else:
+      p.write(blend_u32(p.read(), rgb, a))
+
+@noalloc
+public clear(rgb: int) -> void:
+  if g_pixels == null:
+    return
+  c = (rgb & 0x00FFFFFF) to u32
+  total = g_width * g_height
+  unsafe:
+    for i in 0..<total:
+      g_pixels.offset(i).write(c)
+
+@noalloc
+public px(x: int, y: int, rgb: int) -> void:
+  put_px_a(x, y, (rgb & 0x00FFFFFF) to u32, 255)
+
+@noalloc
+public rect(x: int, y: int, w: int, h: int, rgb: int) -> void:
+  if g_pixels == null or w <= 0 or h <= 0:
+    return
+  var x0 = x
+  var y0 = y
+  var x1 = x + w
+  var y1 = y + h
+  if x0 < g_clip_x0:
+    x0 = g_clip_x0
+  if y0 < g_clip_y0:
+    y0 = g_clip_y0
+  if x1 > g_clip_x1:
+    x1 = g_clip_x1
+  if y1 > g_clip_y1:
+    y1 = g_clip_y1
+  if x0 >= x1 or y0 >= y1:
+    return
+  c = (rgb & 0x00FFFFFF) to u32
+  unsafe:
+    for yy in y0..<y1:
+      row = yy * g_width
+      for xx in x0..<x1:
+        g_pixels.offset(row + xx).write(c)
+
+@noalloc
+public rect_a(x: int, y: int, w: int, h: int, rgb: int, alpha: int) -> void:
+  if g_pixels == null or w <= 0 or h <= 0 or alpha <= 0:
+    return
+  var a = alpha
+  if a >= 255:
+    rect(x, y, w, h, rgb)
+    return
+  var x0 = x
+  var y0 = y
+  var x1 = x + w
+  var y1 = y + h
+  if x0 < g_clip_x0:
+    x0 = g_clip_x0
+  if y0 < g_clip_y0:
+    y0 = g_clip_y0
+  if x1 > g_clip_x1:
+    x1 = g_clip_x1
+  if y1 > g_clip_y1:
+    y1 = g_clip_y1
+  if x0 >= x1 or y0 >= y1:
+    return
+  c = (rgb & 0x00FFFFFF) to u32
+  unsafe:
+    for yy in y0..<y1:
+      row = yy * g_width
+      for xx in x0..<x1:
+        p = g_pixels.offset(row + xx)
+        p.write(blend_u32(p.read(), c, a))
+
+@noalloc
+public rect_outline(x: int, y: int, w: int, h: int, rgb: int) -> void:
+  if w <= 0 or h <= 0:
+    return
+  rect(x, y, w, 1, rgb)
+  rect(x, y + h - 1, w, 1, rgb)
+  rect(x, y, 1, h, rgb)
+  rect(x + w - 1, y, 1, h, rgb)
+
+@noalloc
+lerp_rgb(c0: int, c1: int, t: double) -> u32:
+  r0 = (c0 >> 16) & 0xFF
+  g0 = (c0 >> 8) & 0xFF
+  b0 = c0 & 0xFF
+  r1 = (c1 >> 16) & 0xFF
+  g1 = (c1 >> 8) & 0xFF
+  b1 = c1 & 0xFF
+  rr = ((r0 to double) + ((r1 - r0) to double) * t + 0.5) to int
+  gg = ((g0 to double) + ((g1 - g0) to double) * t + 0.5) to int
+  bb = ((b0 to double) + ((b1 - b0) to double) * t + 0.5) to int
+  return ((rr << 16) | (gg << 8) | bb) to u32
+
+@noalloc
+public grad_v(x: int, y: int, w: int, h: int, top_rgb: int, bot_rgb: int) -> void:
+  if g_pixels == null or w <= 0 or h <= 0:
+    return
+  denom = if h > 1: (h - 1) to double else: 1.0
+  for i in 0..<h:
+    c = lerp_rgb(top_rgb, bot_rgb, (i to double) / denom) to int
+    rect(x, y + i, w, 1, c)
+
+@noalloc
+public grad_h(x: int, y: int, w: int, h: int, left_rgb: int, right_rgb: int) -> void:
+  if g_pixels == null or w <= 0 or h <= 0:
+    return
+  denom = if w > 1: (w - 1) to double else: 1.0
+  for i in 0..<w:
+    c = lerp_rgb(left_rgb, right_rgb, (i to double) / denom) to int
+    rect(x + i, y, 1, h, c)
+
+@noalloc
+sdf_rrect(px: double, py: double, cx: double, cy: double, hx: double, hy: double, rad: double) -> double:
+  var dx = px - cx
+  if dx < 0.0:
+    dx = -dx
+  var dy = py - cy
+  if dy < 0.0:
+    dy = -dy
+  qx = dx - (hx - rad)
+  qy = dy - (hy - rad)
+  mx = if qx > 0.0: qx else: 0.0
+  my = if qy > 0.0: qy else: 0.0
+  inside = if qx > qy: qx else: qy
+  in_clamped = if inside < 0.0: inside else: 0.0
+  var outside = 0.0
+  if mx > 0.0 or my > 0.0:
+    unsafe:
+      outside = sqrt(mx * mx + my * my)
+  return outside + in_clamped - rad
+
+@noalloc
+public rrect_a(x: int, y: int, w: int, h: int, r: int, rgb: int, alpha: int) -> void:
+  if g_pixels == null or w <= 0 or h <= 0 or alpha <= 0:
+    return
+  var a_in = alpha
+  if a_in > 255:
+    a_in = 255
+  var rad = r
+  if rad < 0:
+    rad = 0
+  if rad * 2 > w:
+    rad = w / 2
+  if rad * 2 > h:
+    rad = h / 2
+  if rad == 0:
+    rect_a(x, y, w, h, rgb, a_in)
+    return
+
+  # Fast interior fill for center band + AA corners
+  c = (rgb & 0x00FFFFFF) to u32
+  var x0 = x
+  var y0 = y
+  var x1 = x + w
+  var y1 = y + h
+  if x0 < g_clip_x0:
+    x0 = g_clip_x0
+  if y0 < g_clip_y0:
+    y0 = g_clip_y0
+  if x1 > g_clip_x1:
+    x1 = g_clip_x1
+  if y1 > g_clip_y1:
+    y1 = g_clip_y1
+  if x0 >= x1 or y0 >= y1:
+    return
+
+  cx = (x to double) + (w to double) * 0.5
+  cy = (y to double) + (h to double) * 0.5
+  hx = (w to double) * 0.5
+  hy = (h to double) * 0.5
+  rf = rad to double
+  mid_y0 = y + rad + 1
+  mid_y1 = y + h - rad - 1
+  unsafe:
+    for yy in y0..<y1:
+      row = yy * g_width
+      if yy >= mid_y0 and yy < mid_y1:
+        if a_in >= 255:
+          for xx in x0..<x1:
+            g_pixels.offset(row + xx).write(c)
+        else:
+          for xx in x0..<x1:
+            p = g_pixels.offset(row + xx)
+            p.write(blend_u32(p.read(), c, a_in))
+      else:
+        py = (yy to double) + 0.5
+        mid_x0 = x + rad + 1
+        mid_x1 = x + w - rad - 1
+        for xx in x0..<x1:
+          if xx >= mid_x0 and xx < mid_x1:
+            p = g_pixels.offset(row + xx)
+            if a_in >= 255:
+              p.write(c)
+            else:
+              p.write(blend_u32(p.read(), c, a_in))
+          else:
+            d = sdf_rrect((xx to double) + 0.5, py, cx, cy, hx, hy, rf)
+            if d < 0.5:
+              cov = if d <= -0.5: 1.0 else: 0.5 - d
+              eff = ((cov * (a_in to double)) + 0.5) to int
+              if eff > 0:
+                p = g_pixels.offset(row + xx)
+                if eff >= 255:
+                  p.write(c)
+                else:
+                  p.write(blend_u32(p.read(), c, eff))
+
+@noalloc
+public rrect(x: int, y: int, w: int, h: int, r: int, rgb: int) -> void:
+  rrect_a(x, y, w, h, r, rgb, 255)
+
+@noalloc
+public rrect_grad_v(x: int, y: int, w: int, h: int, r: int, top_rgb: int, bot_rgb: int) -> void:
+  if g_pixels == null or w <= 0 or h <= 0:
+    return
+  var rad = r
+  if rad < 0:
+    rad = 0
+  if rad * 2 > w:
+    rad = w / 2
+  if rad * 2 > h:
+    rad = h / 2
+  var x0 = x
+  var y0 = y
+  var x1 = x + w
+  var y1 = y + h
+  if x0 < g_clip_x0:
+    x0 = g_clip_x0
+  if y0 < g_clip_y0:
+    y0 = g_clip_y0
+  if x1 > g_clip_x1:
+    x1 = g_clip_x1
+  if y1 > g_clip_y1:
+    y1 = g_clip_y1
+  if x0 >= x1 or y0 >= y1:
+    return
+  cx = (x to double) + (w to double) * 0.5
+  cy = (y to double) + (h to double) * 0.5
+  hx = (w to double) * 0.5
+  hy = (h to double) * 0.5
+  rf = rad to double
+  denom = if h > 1: (h - 1) to double else: 1.0
+  unsafe:
+    for yy in y0..<y1:
+      c = lerp_rgb(top_rgb, bot_rgb, ((yy - y) to double) / denom)
+      py = (yy to double) + 0.5
+      row = yy * g_width
+      for xx in x0..<x1:
+        d = sdf_rrect((xx to double) + 0.5, py, cx, cy, hx, hy, rf)
+        if d < 0.5:
+          cov = if d <= -0.5: 1.0 else: 0.5 - d
+          eff = (cov * 255.0 + 0.5) to int
+          if eff >= 255:
+            g_pixels.offset(row + xx).write(c)
+          else if eff > 0:
+            p = g_pixels.offset(row + xx)
+            p.write(blend_u32(p.read(), c, eff))
+
+@noalloc
+public rrect_outline(x: int, y: int, w: int, h: int, r: int, rgb: int) -> void:
+  if g_pixels == null or w <= 1 or h <= 1:
+    return
+  var rad = r
+  if rad < 0:
+    rad = 0
+  if rad * 2 > w:
+    rad = w / 2
+  if rad * 2 > h:
+    rad = h / 2
+  if rad == 0:
+    rect_outline(x, y, w, h, rgb)
+    return
+  var x0 = x - 1
+  var y0 = y - 1
+  var x1 = x + w + 1
+  var y1 = y + h + 1
+  if x0 < g_clip_x0:
+    x0 = g_clip_x0
+  if y0 < g_clip_y0:
+    y0 = g_clip_y0
+  if x1 > g_clip_x1:
+    x1 = g_clip_x1
+  if y1 > g_clip_y1:
+    y1 = g_clip_y1
+  if x0 >= x1 or y0 >= y1:
+    return
+  c = (rgb & 0x00FFFFFF) to u32
+  cx = (x to double) + (w to double) * 0.5
+  cy = (y to double) + (h to double) * 0.5
+  hx = (w to double) * 0.5
+  hy = (h to double) * 0.5
+  rf = rad to double
+  in_x0 = x + rad + 2
+  in_x1 = x + w - rad - 2
+  in_y0 = y + 2
+  in_y1 = y + h - 2
+  unsafe:
+    for yy in y0..<y1:
+      py = (yy to double) + 0.5
+      row = yy * g_width
+      is_mid_y = yy >= in_y0 and yy < in_y1
+      for xx in x0..<x1:
+        if is_mid_y and xx >= in_x0 and xx < in_x1:
+          continue
+        d = sdf_rrect((xx to double) + 0.5, py, cx, cy, hx, hy, rf)
+        var dist_edge = d + 0.5
+        if dist_edge < 0.0:
+          dist_edge = -dist_edge
+        if dist_edge < 1.0:
+          eff = ((1.0 - dist_edge) * 255.0 + 0.5) to int
+          if eff > 0:
+            p = g_pixels.offset(row + xx)
+            p.write(blend_u32(p.read(), c, eff))
+
+@noalloc
+public shadow_rrect(x: int, y: int, w: int, h: int, r: int, spread: int, alpha: int) -> void:
+  if g_pixels == null or w <= 0 or h <= 0 or spread <= 0 or alpha <= 0:
+    return
+  var sp = spread
+  if sp > 24:
+    sp = 24
+  var a_max = alpha
+  if a_max > 255:
+    a_max = 255
+  var x0 = x - sp
+  var y0 = y - sp
+  var x1 = x + w + sp
+  var y1 = y + h + sp
+  if x0 < g_clip_x0:
+    x0 = g_clip_x0
+  if y0 < g_clip_y0:
+    y0 = g_clip_y0
+  if x1 > g_clip_x1:
+    x1 = g_clip_x1
+  if y1 > g_clip_y1:
+    y1 = g_clip_y1
+  if x0 >= x1 or y0 >= y1:
+    return
+  cx = (x to double) + (w to double) * 0.5
+  cy = (y to double) + (h to double) * 0.5
+  hx = (w to double) * 0.5
+  hy = (h to double) * 0.5
+  var rad = r
+  if rad < 0:
+    rad = 0
+  if rad * 2 > w:
+    rad = w / 2
+  if rad * 2 > h:
+    rad = h / 2
+  rf = rad to double
+  sf = sp to double
+  unsafe:
+    for yy in y0..<y1:
+      py = (yy to double) + 0.5
+      row = yy * g_width
+      for xx in x0..<x1:
+        d = sdf_rrect((xx to double) + 0.5, py, cx, cy, hx, hy, rf)
+        if d > 0.0 and d < sf:
+          t = 1.0 - d / sf
+          eff = (t * t * (a_max to double) + 0.5) to int
+          if eff > 0:
+            p = g_pixels.offset(row + xx)
+            p.write(blend_u32(p.read(), 0 to u32, eff))
+
+@noalloc
+public line_a(x0: int, y0: int, x1: int, y1: int, rgb: int, thickness: int, alpha: int) -> void:
+  if g_pixels == null or alpha <= 0:
+    return
+  var a_in = alpha
+  if a_in > 255:
+    a_in = 255
+  var thick = thickness
+  if thick < 1:
+    thick = 1
+  hr = (thick to double) * 0.5
+  pad = thick + 2
+  var bx0 = if x0 < x1: x0 - pad else: x1 - pad
+  var by0 = if y0 < y1: y0 - pad else: y1 - pad
+  var bx1 = if x0 > x1: x0 + pad else: x1 + pad
+  var by1 = if y0 > y1: y0 + pad else: y1 + pad
+  if bx0 < g_clip_x0:
+    bx0 = g_clip_x0
+  if by0 < g_clip_y0:
+    by0 = g_clip_y0
+  if bx1 > g_clip_x1:
+    bx1 = g_clip_x1
+  if by1 > g_clip_y1:
+    by1 = g_clip_y1
+  if bx0 >= bx1 or by0 >= by1:
+    return
+  ax = (x0 to double) + 0.5
+  ay = (y0 to double) + 0.5
+  dx = (x1 - x0) to double
+  dy = (y1 - y0) to double
+  len2 = dx * dx + dy * dy
+  c = (rgb & 0x00FFFFFF) to u32
+  unsafe:
+    for yy in by0..<by1:
+      py = (yy to double) + 0.5
+      row = yy * g_width
+      for xx in bx0..<bx1:
+        px = (xx to double) + 0.5
+        var t = 0.0
+        if len2 > 0.0001:
+          t = ((px - ax) * dx + (py - ay) * dy) / len2
+          if t < 0.0:
+            t = 0.0
+          else if t > 1.0:
+            t = 1.0
+        nx = ax + dx * t
+        ny = ay + dy * t
+        ex = px - nx
+        ey = py - ny
+        dist = sqrt(ex * ex + ey * ey) - hr
+        if dist < 0.5:
+          cov = if dist <= -0.5: 1.0 else: 0.5 - dist
+          eff = (cov * (a_in to double) + 0.5) to int
+          if eff > 0:
+            p = g_pixels.offset(row + xx)
+            p.write(blend_u32(p.read(), c, eff))
+
+@noalloc
+public line(x0: int, y0: int, x1: int, y1: int, rgb: int, thickness: int) -> void:
+  line_a(x0, y0, x1, y1, rgb, thickness, 255)
+
+@noalloc
+public circle_a(cx: int, cy: int, r: int, rgb: int, alpha: int) -> void:
+  if g_pixels == null or r <= 0 or alpha <= 0:
+    return
+  var a_in = alpha
+  if a_in > 255:
+    a_in = 255
+  var x0 = cx - r - 1
+  var y0 = cy - r - 1
+  var x1 = cx + r + 2
+  var y1 = cy + r + 2
+  if x0 < g_clip_x0:
+    x0 = g_clip_x0
+  if y0 < g_clip_y0:
+    y0 = g_clip_y0
+  if x1 > g_clip_x1:
+    x1 = g_clip_x1
+  if y1 > g_clip_y1:
+    y1 = g_clip_y1
+  if x0 >= x1 or y0 >= y1:
+    return
+  cfx = (cx to double) + 0.5
+  cfy = (cy to double) + 0.5
+  rf = r to double
+  c = (rgb & 0x00FFFFFF) to u32
+  unsafe:
+    for yy in y0..<y1:
+      dy = ((yy to double) + 0.5) - cfy
+      row = yy * g_width
+      for xx in x0..<x1:
+        dx = ((xx to double) + 0.5) - cfx
+        d = sqrt(dx * dx + dy * dy) - rf
+        if d < 0.5:
+          cov = if d <= -0.5: 1.0 else: 0.5 - d
+          eff = (cov * (a_in to double) + 0.5) to int
+          if eff > 0:
+            p = g_pixels.offset(row + xx)
+            p.write(blend_u32(p.read(), c, eff))
+
+@noalloc
+public circle(cx: int, cy: int, r: int, rgb: int) -> void:
+  circle_a(cx, cy, r, rgb, 255)
+
+@noalloc
+public ring_a(cx: int, cy: int, r: int, thickness: int, rgb: int, alpha: int) -> void:
+  if g_pixels == null or r <= 0 or alpha <= 0:
+    return
+  var a_in = alpha
+  if a_in > 255:
+    a_in = 255
+  var thick = thickness
+  if thick < 1:
+    thick = 1
+  ht = (thick to double) * 0.5
+  pad = r + thick + 2
+  var x0 = cx - pad
+  var y0 = cy - pad
+  var x1 = cx + pad + 1
+  var y1 = cy + pad + 1
+  if x0 < g_clip_x0:
+    x0 = g_clip_x0
+  if y0 < g_clip_y0:
+    y0 = g_clip_y0
+  if x1 > g_clip_x1:
+    x1 = g_clip_x1
+  if y1 > g_clip_y1:
+    y1 = g_clip_y1
+  if x0 >= x1 or y0 >= y1:
+    return
+  cfx = (cx to double) + 0.5
+  cfy = (cy to double) + 0.5
+  rf = r to double
+  c = (rgb & 0x00FFFFFF) to u32
+  unsafe:
+    for yy in y0..<y1:
+      dy = ((yy to double) + 0.5) - cfy
+      row = yy * g_width
+      for xx in x0..<x1:
+        dx = ((xx to double) + 0.5) - cfx
+        var d = sqrt(dx * dx + dy * dy) - rf
+        if d < 0.0:
+          d = -d
+        dist = d - ht
+        if dist < 0.5:
+          cov = if dist <= -0.5: 1.0 else: 0.5 - dist
+          eff = (cov * (a_in to double) + 0.5) to int
+          if eff > 0:
+            p = g_pixels.offset(row + xx)
+            p.write(blend_u32(p.read(), c, eff))
+
+@noalloc
+public area_column(x: int, y_top: int, y_bot: int, rgb: int, top_alpha: int, bot_alpha: int) -> void:
+  if g_pixels == null or y_bot <= y_top:
+    return
+  if x < g_clip_x0 or x >= g_clip_x1:
+    return
+  var sy = y_top
+  var ey = y_bot
+  if sy < g_clip_y0:
+    sy = g_clip_y0
+  if ey > g_clip_y1:
+    ey = g_clip_y1
+  if sy >= ey:
+    return
+  span = y_bot - y_top
+  c = (rgb & 0x00FFFFFF) to u32
+  unsafe:
+    for yy in sy..<ey:
+      var a = top_alpha + ((bot_alpha - top_alpha) * (yy - y_top)) / span
+      if a < 0:
+        a = 0
+      if a > 255:
+        a = 255
+      if a > 0:
+        p = g_pixels.offset(yy * g_width + x)
+        p.write(blend_u32(p.read(), c, a))
+
+# Pure-Quds 24-bit BMP snapshot writer
+public save_bmp(path: String) -> bool:
+  if g_pixels == null or path.byteLength <= 0:
+    return false
+  w = g_width
+  h = g_height
+  stride = (w * 3 + 3) & (~3)
+  img_size = stride * h
+  file_size = 54 + img_size
+
+  var hdr: [u8; 54] = [0; 54]
+  hdr[0] = 66
+  hdr[1] = 77
+  hdr[2] = (file_size & 0xFF) to u8
+  hdr[3] = ((file_size >> 8) & 0xFF) to u8
+  hdr[4] = ((file_size >> 16) & 0xFF) to u8
+  hdr[5] = ((file_size >> 24) & 0xFF) to u8
+  hdr[10] = 54
+  hdr[14] = 40
+  hdr[18] = (w & 0xFF) to u8
+  hdr[19] = ((w >> 8) & 0xFF) to u8
+  hdr[22] = (h & 0xFF) to u8
+  hdr[23] = ((h >> 8) & 0xFF) to u8
+  hdr[26] = 1
+  hdr[28] = 24
+  hdr[34] = (img_size & 0xFF) to u8
+  hdr[35] = ((img_size >> 8) & 0xFF) to u8
+  hdr[36] = ((img_size >> 16) & 0xFF) to u8
+  hdr[37] = ((img_size >> 24) & 0xFF) to u8
+
+  var row: List<u8> = []
+  row.resize(stride, 0 to u8)
+
+  unsafe:
+    fp = fopen(path.asCStr(), "wb".asCStr())
+    if fp == null:
+      return false
+    fwrite(hdr.asPtr() to Ptr<void>, 1 to usize, 54 to usize, fp)
+    var y = h - 1
+    while y >= 0:
+      base = y * w
+      for x in 0..<w:
+        pxv = g_pixels.offset(base + x).read()
+        row[x * 3 + 0] = (pxv & 0xFF) to u8
+        row[x * 3 + 1] = ((pxv >> 8) & 0xFF) to u8
+        row[x * 3 + 2] = ((pxv >> 16) & 0xFF) to u8
+      fwrite(row.asPtr() to Ptr<void>, 1 to usize, stride to usize, fp)
+      y = y - 1
+    fclose(fp)
+  return true
