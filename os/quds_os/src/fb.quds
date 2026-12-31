@@ -132,21 +132,65 @@ public fb_clear(rgb: int) -> void:
 
 @noalloc
 public fb_present() -> void:
-  if g_fb_mmio == null or g_fb_bpp != 32:
+  if g_fb_mmio == null:
     return
-  w64 = g_fb_w / 2
   pitch = g_fb_pitch to int
-  unsafe:
-    bb = g_backbuf.asPtr()
-    var y = 0
-    while y < g_fb_h:
-      src = bb.offset(y * g_fb_w) to Ptr<u64>
-      dst = g_fb_mmio.offset(y * pitch) to Ptr<u64>
-      var x = 0
-      while x < w64:
-        dst.offset(x).volatile_write(src.offset(x).read())
-        x = x + 1
-      y = y + 1
+  if g_fb_bpp == 32:
+    w64 = g_fb_w / 2
+    unsafe:
+      bb = g_backbuf.asPtr()
+      var y = 0
+      while y < g_fb_h:
+        src = bb.offset(y * g_fb_w) to Ptr<u64>
+        dst = g_fb_mmio.offset(y * pitch) to Ptr<u64>
+        var x = 0
+        while x < w64:
+          dst.offset(x).volatile_write(src.offset(x).read())
+          x = x + 1
+        y = y + 1
+  else if g_fb_bpp == 24:
+    # Fast 4-pixel (12-byte = 3 x u32) BGR packer for Cirrus VGA / 24bpp VBE
+    w4 = g_fb_w / 4
+    unsafe:
+      bb = g_backbuf.asPtr()
+      var y = 0
+      while y < g_fb_h:
+        src = bb.offset(y * g_fb_w)
+        dst32 = g_fb_mmio.offset(y * pitch) to Ptr<u32>
+        var g = 0
+        while g < w4:
+          sx = g * 4
+          p0 = src.offset(sx).read() & (0x00FFFFFF to u32)
+          p1 = src.offset(sx + 1).read() & (0x00FFFFFF to u32)
+          p2 = src.offset(sx + 2).read() & (0x00FFFFFF to u32)
+          p3 = src.offset(sx + 3).read() & (0x00FFFFFF to u32)
+          w0 = p0 | ((p1 & (0xFF to u32)) << (24 to u32))
+          w1 = ((p1 >> (8 to u32)) & (0xFFFF to u32)) | ((p2 & (0xFFFF to u32)) << (16 to u32))
+          w2 = ((p2 >> (16 to u32)) & (0xFF to u32)) | (p3 << (8 to u32))
+          dx = g * 3
+          dst32.offset(dx).volatile_write(w0)
+          dst32.offset(dx + 1).volatile_write(w1)
+          dst32.offset(dx + 2).volatile_write(w2)
+          g = g + 1
+        y = y + 1
+  else if g_fb_bpp == 16:
+    # Fast 2-pixel (4-byte = 1 x u32) RGB565 packer for 16bpp VBE / Bochs fallback
+    w2 = g_fb_w / 2
+    unsafe:
+      bb = g_backbuf.asPtr()
+      var y = 0
+      while y < g_fb_h:
+        src = bb.offset(y * g_fb_w)
+        dst32 = g_fb_mmio.offset(y * pitch) to Ptr<u32>
+        var x = 0
+        while x < w2:
+          p0 = src.offset(x * 2).read()
+          p1 = src.offset(x * 2 + 1).read()
+          c0 = (((p0 >> (19 to u32)) & (0x1F to u32)) << (11 to u32)) | (((p0 >> (10 to u32)) & (0x3F to u32)) << (5 to u32)) | ((p0 >> (3 to u32)) & (0x1F to u32))
+          c1 = (((p1 >> (19 to u32)) & (0x1F to u32)) << (11 to u32)) | (((p1 >> (10 to u32)) & (0x3F to u32)) << (5 to u32)) | ((p1 >> (3 to u32)) & (0x1F to u32))
+          dst32.offset(x).volatile_write(c0 | (c1 << (16 to u32)))
+          x = x + 1
+        y = y + 1
 
 @noalloc
 public fb_rect(x: int, y: int, w: int, h: int, rgb: int) -> void:

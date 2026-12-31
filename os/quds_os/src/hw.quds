@@ -1,4 +1,4 @@
-# QudsOS 0.2 — 100% Pure Quds x86_64 Bare-Metal HAL, Preemptive Scheduler, ELF64 Loader & Shell
+# QudsOS 0.3 — 100% Pure Quds x86_64 Bare-Metal HAL, Preemptive Scheduler, ELF64 Loader & Shell
 # Zero C files, zero header files, zero libc, zero heap (@noalloc)!
 
 use ata_fat32 as fat
@@ -707,13 +707,25 @@ ps2_mouse_write(val: u8) -> void:
   outb(0x60 to u16, val)
 
 @noalloc
+ps2_flush() -> void:
+  var k = 0
+  while k < 64:
+    if (inb(0x64 to u16) & (1 to u8)) == (0 to u8):
+      return
+    inb(0x60 to u16)
+    k = k + 1
+
+@noalloc
 ps2_mouse_init() -> void:
+  ps2_flush()
+  ps2_wait_write()
+  outb(0x64 to u16, 0xAE to u8)
   ps2_wait_write()
   outb(0x64 to u16, 0xA8 to u8)
   ps2_wait_write()
   outb(0x64 to u16, 0x20 to u8)
   ps2_wait_read()
-  status = inb(0x60 to u16) | (2 to u8)
+  status = (inb(0x60 to u16) | (0x03 to u8)) & (~(0x20 to u8))
   ps2_wait_write()
   outb(0x64 to u16, 0x60 to u8)
   ps2_wait_write()
@@ -724,6 +736,7 @@ ps2_mouse_init() -> void:
   ps2_mouse_write(0xF4 to u8)
   ps2_wait_read()
   inb(0x60 to u16)
+  ps2_flush()
 
 @noalloc
 @export("hw_irq12_mouse")
@@ -1050,7 +1063,7 @@ public hw_extra_work_count() -> int:
 public hw_init_platform(mb2_magic: u64, mb2_info_addr: u64) -> void:
   serial_init()
   hw_serial_str("\r\n=====================================================\r\n")
-  hw_serial_str("  QudsOS 0.2 (100% Pure Quds x86_64 — Zero C Files!)\r\n")
+  hw_serial_str("  QudsOS 0.3 (100% Pure Quds x86_64 — Zero C Files!)\r\n")
   hw_serial_str("=====================================================\r\n")
 
   detect_cpu_brand()
@@ -1894,7 +1907,7 @@ sh_exec_cmd(cmd: Ptr<u8>) -> void:
             start = i + 1
           i = i + 1
     else if kstreq(cmd, "uname".asCStr()) or kstreq(cmd, "uname -a".asCStr()):
-      sh_push_line("QudsOS 0.2.0 x86_64 Pure-Quds Zero-C + Preemptive + FAT32 + ELF64".asCStr(), 0x47D16C)
+      sh_push_line("QudsOS 0.3.0 x86_64 Pure-Quds Zero-C + Preemptive + FAT32 + ELF64".asCStr(), 0x47D16C)
     else if kstreq(cmd, "mem".asCStr()):
       var b: [u8; SH_COLS] = [0 to u8; SH_COLS]
       var num: [u8; 24] = [0 to u8; 24]
@@ -1975,7 +1988,7 @@ public hw_shell_init() -> void:
   g_sh_in_len = 0
   g_sh_input[0] = 0 to u8
   unsafe:
-    sh_push_line("QudsOS 0.2 x86_64 Bare-Metal Kernel [100% Pure Quds - ZERO C Files]".asCStr(), 0x60CDFF)
+    sh_push_line("QudsOS 0.3 x86_64 Bare-Metal Kernel [100% Pure Quds - ZERO C Files]".asCStr(), 0x60CDFF)
     sh_push_line("Type 'run notepad.elf' or click 'Notepad' in Dock. Press Esc to toggle focus.".asCStr(), 0xA6A6B4)
 
 @noalloc
