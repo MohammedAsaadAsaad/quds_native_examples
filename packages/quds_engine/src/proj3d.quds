@@ -1,0 +1,64 @@
+# Quds Engine — Software 3D Math, Matrix Perspective Projection & Wireframe Rasterizer
+# Real reusable subsystem; automatically eliminated by Quds whole-program tree shaking in 2D games!
+
+use math2d as m
+use renderer as gfx
+
+public value class Vec3:
+  x: double
+  y: double
+  z: double
+
+public value class Mat4:
+  e: [double; 16]
+
+public @noalloc vec3_add(a: Vec3, b: Vec3) -> Vec3:
+  return Vec3(x: a.x + b.x, y: a.y + b.y, z: a.z + b.z)
+
+public @noalloc vec3_cross(a: Vec3, b: Vec3) -> Vec3:
+  return Vec3(
+    x: a.y * b.z - a.z * b.y,
+    y: a.z * b.x - a.x * b.z,
+    z: a.x * b.y - a.y * b.x
+  )
+
+public @noalloc mat4_identity() -> Mat4:
+  var arr: [double; 16] = [0.0; 16]
+  arr[0] = 1.0
+  arr[5] = 1.0
+  arr[10] = 1.0
+  arr[15] = 1.0
+  return Mat4(e: arr)
+
+public @noalloc mat4_rotate_y(angle: double) -> Mat4:
+  var arr: [double; 16] = [0.0; 16]
+  c = m.f_cos(angle)
+  s = m.f_sin(angle)
+  arr[0] = c
+  arr[2] = s
+  arr[5] = 1.0
+  arr[8] = 0.0 - s
+  arr[10] = c
+  arr[15] = 1.0
+  return Mat4(e: arr)
+
+public @noalloc mat4_mul_vec3(mat: Mat4, v: Vec3) -> Vec3:
+  rx = mat.e[0] * v.x + mat.e[1] * v.y + mat.e[2] * v.z + mat.e[3]
+  ry = mat.e[4] * v.x + mat.e[5] * v.y + mat.e[6] * v.z + mat.e[7]
+  rz = mat.e[8] * v.x + mat.e[9] * v.y + mat.e[10] * v.z + mat.e[11]
+  return Vec3(x: rx, y: ry, z: rz)
+
+public @noalloc project_wireframe_edge(c: gfx.Canvas, mat: Mat4, a: Vec3, b: Vec3, fov: double, col: u32) -> void:
+  pa = mat4_mul_vec3(mat, a)
+  pb = mat4_mul_vec3(mat, b)
+  za = pa.z + 4.0
+  zb = pb.z + 4.0
+  if za <= 0.1 or zb <= 0.1:
+    return
+  hw = (c.width to double) * 0.5
+  hh = (c.height to double) * 0.5
+  x0 = (hw + (pa.x * fov) / za) to int
+  y0 = (hh - (pa.y * fov) / za) to int
+  x1 = (hw + (pb.x * fov) / zb) to int
+  y1 = (hh - (pb.y * fov) / zb) to int
+  gfx.draw_line(c, x0, y0, x1, y1, col, 255, true)

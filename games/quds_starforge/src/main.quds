@@ -1,0 +1,1081 @@
+# Quds Starforge (قدس ستار فورج) — 2D Space-Arena Action Game
+# Built 100% in Native Quds on top of the external `quds_engine` package.
+# Showcases:
+#   - Pure-Quds @noalloc direct ARGB32 framebuffer software rendering (gradients, bloom, beams, triangles)
+#   - Transitive package dependency: quds_starforge -> quds_engine -> quds_ui
+#   - Whole-program tree shaking (unused engine subsystems: pathfinding, proj3d, audio_synth stripped)
+#   - Bilingual Arabic + English TrueType HUD & Title/Boss/Victory screens
+
+use quds_engine as eng
+use quds_engine/math2d as m
+use quds_engine/renderer as gfx
+use quds_engine/physics as phys
+use quds_engine/camera as cam_mod
+use quds_engine/particles as fx
+use std/env as env
+
+const WORLD_W: double = 2000.0
+const WORLD_H: double = 1300.0
+const SCREEN_W: int   = 1280
+const SCREEN_H: int   = 720
+
+const STATE_TITLE: int   = 0
+const STATE_PLAYING: int = 1
+const STATE_OVER: int    = 2
+
+const ENEMY_INTERCEPTOR: int = 0
+const ENEMY_ORBITER: int     = 1
+const ENEMY_BOMBER: int      = 2
+const ENEMY_BOSS: int        = 3
+
+value class Star:
+  x: double
+  y: double
+  depth: double
+  size: int
+  color: u32
+  phase: double
+
+value class Nebula:
+  x: double
+  y: double
+  radius: int
+  color: u32
+  intensity: int
+
+value class Bullet:
+  alive: bool
+  from_player: bool
+  x: double
+  y: double
+  px: double
+  py: double
+  vx: double
+  vy: double
+  life: double
+  damage: int
+  color: u32
+
+value class Enemy:
+  alive: bool
+  kind: int
+  x: double
+  y: double
+  vx: double
+  vy: double
+  angle: double
+  hp: int
+  max_hp: int
+  radius: double
+  fire_cd: double
+  hit_flash: double
+
+value class Gem:
+  alive: bool
+  x: double
+  y: double
+  vx: double
+  vy: double
+  value: int
+  life: double
+  color: u32
+
+class GameWorld:
+  var state: int
+  var arabic: bool
+  var ai_pilot: bool
+  var time_s: double
+  var rng: m.Rng
+  var cam: cam_mod.Camera2D
+  var particles: fx.ParticlePool
+
+  var stars: List<Star>
+  var nebulae: List<Nebula>
+  var pillars: List<m.Rect>
+  var bullets: List<Bullet>
+  var enemies: List<Enemy>
+  var gems: List<Gem>
+
+  var px: double
+  var py: double
+  var pvx: double
+  var pvy: double
+  var pangle: double
+  var php: int
+  var pmax_hp: int
+  var pshield: double
+  var pnova: double
+  var pfire_cd: double
+  var phit_flash: double
+  var thrusting: bool
+
+  var score: int
+  var wave: int
+  var combo: int
+  var combo_timer: double
+  var kills: int
+  var wave_spawn_cd: double
+  var boss_active: bool
+  var boss_hp: int
+  var boss_max_hp: int
+
+  var last_fps: double
+  var last_frame_ms: double
+  var last_render_ms: double
+  var last_update_ms: double
+
+  public init_environment() -> void:
+    stars.clear()
+    nebulae.clear()
+    pillars.clear()
+
+    # 150 parallax twinkling stars across 3 depth layers
+    var i = 0
+    while i < 150:
+      rng = m.rng_next(rng)
+      sx = m.rng_range(rng, 0.0, WORLD_W)
+      rng = m.rng_next(rng)
+      sy = m.rng_range(rng, 0.0, WORLD_H)
+      rng = m.rng_next(rng)
+      layer = i % 3
+      depth = if layer == 0: 0.25 else: if layer == 1: 0.55 else: 0.90
+      sz = if layer == 2: 2 else: 1
+      col = if (i % 7) == 0: 0x7CE8FF to u32 else: if (i % 11) == 0: 0xFFD08A to u32 else: if (i % 13) == 0: 0xD2A8FF to u32 else: 0xC8DCFF to u32
+      stars.add(Star(x: sx, y: sy, depth: depth, size: sz, color: col, phase: m.rng_range(rng, 0.0, m.TAU)))
+      i += 1
+
+    # Soft glowing cosmic nebulae
+    nebulae.add(Nebula(x: 440.0,  y: 360.0, radius: 220, color: 0x163A7A to u32, intensity: 85))
+    nebulae.add(Nebula(x: 1050.0, y: 660.0, radius: 260, color: 0x4A186E to u32, intensity: 75))
+    nebulae.add(Nebula(x: 1580.0, y: 420.0, radius: 230, color: 0x0E5C64 to u32, intensity: 80))
+    nebulae.add(Nebula(x: 720.0,  y: 980.0, radius: 240, color: 0x6A2648 to u32, intensity: 70))
+    nebulae.add(Nebula(x: 1480.0, y: 980.0, radius: 210, color: 0x1B3E78 to u32, intensity: 80))
+
+    # 4 orbital energy pylons (solid AABB cover)
+    pillars.add(m.Rect(x: 520.0,  y: 360.0, w: 92.0, h: 92.0))
+    pillars.add(m.Rect(x: 1380.0, y: 360.0, w: 92.0, h: 92.0))
+    pillars.add(m.Rect(x: 520.0,  y: 840.0, w: 92.0, h: 92.0))
+    pillars.add(m.Rect(x: 1380.0, y: 840.0, w: 92.0, h: 92.0))
+
+  public reset_match() -> void:
+    bullets.clear()
+    enemies.clear()
+    gems.clear()
+    px = WORLD_W * 0.5
+    py = WORLD_H * 0.5
+    pvx = 0.0
+    pvy = 0.0
+    pangle = 0.0 - m.PI * 0.5
+    php = 100
+    pmax_hp = 100
+    pshield = 100.0
+    pnova = 65.0
+    pfire_cd = 0.0
+    phit_flash = 0.0
+    thrusting = false
+    score = 0
+    wave = 1
+    combo = 1
+    combo_timer = 0.0
+    kills = 0
+    wave_spawn_cd = 0.4
+    boss_active = false
+    boss_hp = 0
+    boss_max_hp = 1
+    cam = cam_mod.camera_new(px - (SCREEN_W to double) * 0.5, py - (SCREEN_H to double) * 0.5)
+    spawn_wave(1)
+
+  public spawn_enemy(kind: int, ex: double, ey: double) -> void:
+    hp = if kind == ENEMY_BOSS: 360 else: if kind == ENEMY_BOMBER: 65 else: if kind == ENEMY_ORBITER: 42 else: 26
+    rad = if kind == ENEMY_BOSS: 48.0 else: if kind == ENEMY_BOMBER: 24.0 else: if kind == ENEMY_ORBITER: 20.0 else: 17.0
+    enemies.add(Enemy(
+      alive: true, kind: kind,
+      x: ex, y: ey, vx: 0.0, vy: 0.0, angle: 0.0,
+      hp: hp, max_hp: hp, radius: rad, fire_cd: 0.9, hit_flash: 0.0
+    ))
+
+  public spawn_wave(w: int) -> void:
+    wave = w
+    count = 6 + w * 3
+    var i = 0
+    while i < count:
+      rng = m.rng_next(rng)
+      ang = (i to double) * (m.TAU / (count to double)) + m.rng_range(rng, -0.2, 0.2)
+      dist = 420.0 + ((i % 3) to double) * 90.0
+      ex = m.f_clamp(px + m.f_cos(ang) * dist, 120.0, WORLD_W - 120.0)
+      ey = m.f_clamp(py + m.f_sin(ang) * dist, 120.0, WORLD_H - 120.0)
+      kind = if (i % 5) == 0: ENEMY_BOMBER else: if (i % 2) == 0: ENEMY_ORBITER else: ENEMY_INTERCEPTOR
+      spawn_enemy(kind, ex, ey)
+      i += 1
+    if (w % 3) == 0:
+      bx = m.f_clamp(px + 340.0, 220.0, WORLD_W - 220.0)
+      by = m.f_clamp(py - 180.0, 200.0, WORLD_H - 200.0)
+      spawn_enemy(ENEMY_BOSS, bx, by)
+      boss_active = true
+      boss_hp = 360
+      boss_max_hp = 360
+      particles.shockwave(bx, by, 140.0, 0xFF44CC to u32, 0.65)
+      cam = cam_mod.camera_add_trauma(cam, 0.55)
+
+  public spawn_bullet(from_player: bool, x: double, y: double, vx: double, vy: double, damage: int, col: u32, life: double = 1.6) -> void:
+    var i = 0
+    n = bullets.length
+    while i < n:
+      if not bullets[i].alive:
+        bullets[i] = Bullet(alive: true, from_player: from_player, x: x, y: y, px: x, py: y, vx: vx, vy: vy, life: life, damage: damage, color: col)
+        return
+      i += 1
+    if bullets.length < 320:
+      bullets.add(Bullet(alive: true, from_player: from_player, x: x, y: y, px: x, py: y, vx: vx, vy: vy, life: life, damage: damage, color: col))
+
+  public fire_player_weapons() -> void:
+    dir_x = m.f_cos(pangle)
+    dir_y = m.f_sin(pangle)
+    perp_x = 0.0 - dir_y
+    perp_y = dir_x
+    spd = 860.0
+    # Twin wing plasma bolts
+    spawn_bullet(true, px + dir_x * 20.0 + perp_x * 11.0, py + dir_y * 20.0 + perp_y * 11.0, dir_x * spd, dir_y * spd, 14, 0x38F2FF to u32, 1.35)
+    spawn_bullet(true, px + dir_x * 20.0 - perp_x * 11.0, py + dir_y * 20.0 - perp_y * 11.0, dir_x * spd, dir_y * spd, 14, 0x38F2FF to u32, 1.35)
+    # Center overdrive bolt when combo >= 3
+    if combo >= 3:
+      spawn_bullet(true, px + dir_x * 26.0, py + dir_y * 26.0, dir_x * (spd + 110.0), dir_y * (spd + 110.0), 18, 0xFFD84D to u32, 1.45)
+    particles.emit(px + dir_x * 22.0, py + dir_y * 22.0, dir_x * 120.0, dir_y * 120.0, 0.12, 5.0, 0x56FFFF to u32, fx.PK_GLOW)
+    pfire_cd = 0.115
+
+  public trigger_nova_pulse() -> void:
+    if pnova < 50.0:
+      return
+    pnova -= 50.0
+    particles.shockwave(px, py, 290.0, 0x45F3FF to u32, 0.48)
+    particles.shockwave(px, py, 210.0, 0xC678FF to u32, 0.36)
+    rng = particles.burst(px, py, 44, 140.0, 460.0, 0x3AF0FF to u32, 0xFF70D8 to u32, rng)
+    cam = cam_mod.camera_add_trauma(cam, 0.65)
+    var i = 0
+    while i < enemies.length:
+      e = enemies[i]
+      if e.alive:
+        d = m.vec2_dist(m.vec2(px, py), m.vec2(e.x, e.y))
+        if d < 310.0:
+          dmg = if e.kind == ENEMY_BOSS: 55 else: 80
+          nhp = e.hp - dmg
+          if nhp <= 0:
+            kill_enemy(i)
+          else:
+            nx = if d > 1.0: (e.x - px) / d else: 1.0
+            ny = if d > 1.0: (e.y - py) / d else: 0.0
+            enemies[i] = Enemy(
+              alive: true, kind: e.kind, x: e.x, y: e.y,
+              vx: e.vx + nx * 280.0, vy: e.vy + ny * 280.0, angle: e.angle,
+              hp: nhp, max_hp: e.max_hp, radius: e.radius, fire_cd: e.fire_cd, hit_flash: 0.18
+            )
+      i += 1
+    # Clear nearby enemy projectiles
+    var b = 0
+    while b < bullets.length:
+      bl = bullets[b]
+      if bl.alive and not bl.from_player:
+        if m.vec2_dist(m.vec2(px, py), m.vec2(bl.x, bl.y)) < 300.0:
+          bullets[b] = Bullet(alive: false, from_player: false, x: bl.x, y: bl.y, px: bl.px, py: bl.py, vx: 0.0, vy: 0.0, life: 0.0, damage: 0, color: bl.color)
+      b += 1
+
+  public kill_enemy(idx: int) -> void:
+    e = enemies[idx]
+    enemies[idx] = Enemy(
+      alive: false, kind: e.kind, x: e.x, y: e.y, vx: 0.0, vy: 0.0, angle: e.angle,
+      hp: 0, max_hp: e.max_hp, radius: e.radius, fire_cd: 0.0, hit_flash: 0.0
+    )
+    kills += 1
+    combo = m.i_min(12, combo + 1)
+    combo_timer = 4.2
+    pts = if e.kind == ENEMY_BOSS: 2500 else: if e.kind == ENEMY_BOMBER: 260 else: if e.kind == ENEMY_ORBITER: 180 else: 120
+    score += pts * combo
+    pnova = m.f_min(100.0, pnova + (if e.kind == ENEMY_BOSS: 45.0 else: 9.0))
+
+    col_a = if e.kind == ENEMY_BOSS: 0xFF55E0 to u32 else: if e.kind == ENEMY_BOMBER: 0xFFAE33 to u32 else: if e.kind == ENEMY_ORBITER: 0x45FF9E to u32 else: 0xFF4D6A to u32
+    col_b = 0xFFF2A6 to u32
+    burst_n = if e.kind == ENEMY_BOSS: 85 else: if e.kind == ENEMY_BOMBER: 34 else: 22
+    rng = particles.burst(e.x, e.y, burst_n, 70.0, if e.kind == ENEMY_BOSS: 420.0 else: 280.0, col_a, col_b, rng)
+    particles.shockwave(e.x, e.y, if e.kind == ENEMY_BOSS: 190.0 else: 78.0, col_a, if e.kind == ENEMY_BOSS: 0.65 else: 0.34)
+    cam = cam_mod.camera_add_trauma(cam, if e.kind == ENEMY_BOSS: 0.85 else: 0.24)
+
+    # Drop glowing star cores
+    drops = if e.kind == ENEMY_BOSS: 8 else: 2
+    var d = 0
+    while d < drops:
+      rng = m.rng_next(rng)
+      ga = m.rng_range(rng, 0.0, m.TAU)
+      rng = m.rng_next(rng)
+      gs = m.rng_range(rng, 55.0, 145.0)
+      gcol = if e.kind == ENEMY_BOSS: 0xFFD84D to u32 else: 0x52F7FF to u32
+      gems.add(Gem(alive: true, x: e.x, y: e.y, vx: m.f_cos(ga) * gs, vy: m.f_sin(ga) * gs, value: 50, life: 12.0, color: gcol))
+      d += 1
+
+  public update(dt: double) -> void:
+    time_s += dt
+    if state != STATE_PLAYING:
+      # Gentle attract camera orbit on Title / Over screen
+      tx = WORLD_W * 0.5 + m.f_cos(time_s * 0.35) * 260.0
+      ty = WORLD_H * 0.5 + m.f_sin(time_s * 0.28) * 160.0
+      cam = cam_mod.camera_update(cam, tx, ty, eng.width(), eng.height(), WORLD_W, WORLD_H, dt)
+      particles.update(dt)
+      return
+
+    # 1. Player Controls (Human Keyboard+Mouse OR Demo AI Pilot)
+    var ix = 0.0
+    var iy = 0.0
+    var want_fire = false
+    var want_nova = false
+
+    if ai_pilot:
+      # Smart autonomous pilot for showcase/benchmark mode: orbits arena, tracks nearest enemy, fires & triggers Nova
+      var nearest_idx = -1
+      var nearest_d = 999999.0
+      var ei = 0
+      while ei < enemies.length:
+        en = enemies[ei]
+        if en.alive:
+          dd = m.vec2_dist(m.vec2(px, py), m.vec2(en.x, en.y))
+          if dd < nearest_d:
+            nearest_d = dd
+            nearest_idx = ei
+        ei += 1
+      if nearest_idx >= 0:
+        tgt = enemies[nearest_idx]
+        pangle = m.f_atan2(tgt.y - py, tgt.x - px)
+        want_fire = true
+        # Strafe perpendicular + maintain ideal combat distance (~260px)
+        dx = tgt.x - px
+        dy = tgt.y - py
+        inv_d = if nearest_d > 1.0: 1.0 / nearest_d else: 0.0
+        dir_x = dx * inv_d
+        dir_y = dy * inv_d
+        strafe_x = 0.0 - dir_y
+        strafe_y = dir_x
+        rad_bias = if nearest_d > 300.0: 0.75 else: if nearest_d < 190.0: -0.85 else: 0.1
+        ix = dir_x * rad_bias + strafe_x * 0.9
+        iy = dir_y * rad_bias + strafe_y * 0.9
+        if pnova >= 90.0 and nearest_d < 260.0:
+          want_nova = true
+      else:
+        ix = m.f_cos(time_s)
+        iy = m.f_sin(time_s)
+    else:
+      if eng.key_down(eng.KEY_W) or eng.key_down(eng.KEY_UP):
+        iy -= 1.0
+      if eng.key_down(eng.KEY_S) or eng.key_down(eng.KEY_DOWN):
+        iy += 1.0
+      if eng.key_down(eng.KEY_A) or eng.key_down(eng.KEY_LEFT):
+        ix -= 1.0
+      if eng.key_down(eng.KEY_D) or eng.key_down(eng.KEY_RIGHT):
+        ix += 1.0
+      aim_wx = (eng.mouse_x() to double) + cam.x
+      aim_wy = (eng.mouse_y() to double) + cam.y
+      pangle = m.f_atan2(aim_wy - py, aim_wx - px)
+      want_fire = eng.mouse_down() or eng.key_down(eng.KEY_SPACE)
+      want_nova = eng.key_down(101) # 'e'
+
+    in_vec = m.vec2_norm(m.vec2(ix, iy))
+    accel = 1350.0
+    pvx += in_vec.x * accel * dt
+    pvy += in_vec.y * accel * dt
+    drag = m.f_max(0.0, 1.0 - dt * 4.2)
+    pvx *= drag
+    pvy *= drag
+    px = m.f_clamp(px + pvx * dt, 54.0, WORLD_W - 54.0)
+    py = m.f_clamp(py + pvy * dt, 54.0, WORLD_H - 54.0)
+    thrusting = m.vec2_len_sq(in_vec) > 0.05
+
+    # Resolve player vs arena pillars
+    var pi = 0
+    while pi < pillars.length:
+      hit = phys.circle_vs_rect(px, py, 20.0, pillars[pi])
+      if hit.hit:
+        px += hit.nx * hit.penetration
+        py += hit.ny * hit.penetration
+      pi += 1
+
+    # Twin thruster exhaust trail
+    if thrusting:
+      bx = px - m.f_cos(pangle) * 18.0
+      by = py - m.f_sin(pangle) * 18.0
+      rng = m.rng_next(rng)
+      spread = m.rng_range(rng, -45.0, 45.0)
+      particles.emit(bx, by, (0.0 - m.f_cos(pangle)) * 180.0 + spread, (0.0 - m.f_sin(pangle)) * 180.0 + spread, 0.22, 4.0, 0x38D8FF to u32, fx.PK_GLOW)
+
+    if pfire_cd > 0.0:
+      pfire_cd -= dt
+    if phit_flash > 0.0:
+      phit_flash -= dt
+    pshield = m.f_min(100.0, pshield + dt * 4.5)
+    pnova = m.f_min(100.0, pnova + dt * 5.0)
+    if combo_timer > 0.0:
+      combo_timer -= dt
+      if combo_timer <= 0.0:
+        combo = 1
+
+    if want_fire and pfire_cd <= 0.0:
+      fire_player_weapons()
+    if want_nova:
+      trigger_nova_pulse()
+
+    # 2. Update Bullets & Collision Detection
+    var bi = 0
+    while bi < bullets.length:
+      bl = bullets[bi]
+      if bl.alive:
+        nl = bl.life - dt
+        nx = bl.x + bl.vx * dt
+        ny = bl.y + bl.vy * dt
+        var keep = nl > 0.0 and nx > 24.0 and nx < WORLD_W - 24.0 and ny > 24.0 and ny < WORLD_H - 24.0
+        # Pillar block check
+        if keep:
+          var k = 0
+          while k < pillars.length:
+            if phys.circle_vs_rect(nx, ny, 4.0, pillars[k]).hit:
+              keep = false
+              particles.emit(nx, ny, 0.0 - bl.vx * 0.15, 0.0 - bl.vy * 0.15, 0.18, 3.0, bl.color, fx.PK_SPARK)
+              break
+            k += 1
+        if keep and bl.from_player:
+          var ei = 0
+          while ei < enemies.length:
+            en = enemies[ei]
+            if en.alive and phys.segment_hits_circle(bl.x, bl.y, nx, ny, en.x, en.y, en.radius + 4.0):
+              keep = false
+              nhp = en.hp - bl.damage
+              particles.emit(nx, ny, bl.vx * 0.08, bl.vy * 0.08, 0.16, 4.5, bl.color, fx.PK_GLOW)
+              if nhp <= 0:
+                kill_enemy(ei)
+              else:
+                enemies[ei] = Enemy(
+                  alive: true, kind: en.kind, x: en.x, y: en.y,
+                  vx: en.vx + bl.vx * 0.05, vy: en.vy + bl.vy * 0.05,
+                  angle: en.angle, hp: nhp, max_hp: en.max_hp, radius: en.radius,
+                  fire_cd: en.fire_cd, hit_flash: 0.10
+                )
+              break
+            ei += 1
+        else:
+          if keep and not bl.from_player:
+            if phys.circle_overlap(nx, ny, 6.0, px, py, 18.0):
+              keep = false
+              apply_player_damage(bl.damage)
+              particles.emit(nx, ny, 0.0, 0.0, 0.20, 6.0, 0xFF4578 to u32, fx.PK_GLOW)
+        bullets[bi] = Bullet(alive: keep, from_player: bl.from_player, x: nx, y: ny, px: bl.x, py: bl.y, vx: bl.vx, vy: bl.vy, life: nl, damage: bl.damage, color: bl.color)
+      bi += 1
+
+    # 3. Update Enemies & Boss AI
+    var alive_enemies = 0
+    boss_active = false
+    var ei = 0
+    while ei < enemies.length:
+      en = enemies[ei]
+      if en.alive:
+        alive_enemies += 1
+        dx = px - en.x
+        dy = py - en.y
+        dist = m.f_max(1.0, m.f_sqrt(dx * dx + dy * dy))
+        dir_x = dx / dist
+        dir_y = dy / dist
+        ang = m.f_atan2(dy, dx)
+
+        var ax = 0.0
+        var ay = 0.0
+        if en.kind == ENEMY_INTERCEPTOR:
+          ax = dir_x * 460.0 + (0.0 - dir_y) * m.f_sin(time_s * 3.5 + (ei to double)) * 160.0
+          ay = dir_y * 460.0 + dir_x * m.f_sin(time_s * 3.5 + (ei to double)) * 160.0
+        else:
+          if en.kind == ENEMY_ORBITER:
+            bias = if dist > 320.0: 0.7 else: if dist < 210.0: -0.7 else: 0.0
+            ax = (dir_x * bias - dir_y * 0.85) * 340.0
+            ay = (dir_y * bias + dir_x * 0.85) * 340.0
+          else:
+            if en.kind == ENEMY_BOMBER:
+              ax = dir_x * 230.0
+              ay = dir_y * 230.0
+            else:
+              # Boss Dreadnought slow sweeping pursuit
+              boss_active = true
+              boss_hp = en.hp
+              boss_max_hp = en.max_hp
+              ax = (dir_x * 0.45 - dir_y * 0.55) * 190.0
+              ay = (dir_y * 0.45 + dir_x * 0.55) * 190.0
+
+        var nvx = (en.vx + ax * dt) * m.f_max(0.0, 1.0 - dt * 2.2)
+        var nvy = (en.vy + ay * dt) * m.f_max(0.0, 1.0 - dt * 2.2)
+        var nx = m.f_clamp(en.x + nvx * dt, 64.0, WORLD_W - 64.0)
+        var ny = m.f_clamp(en.y + nvy * dt, 64.0, WORLD_H - 64.0)
+
+        # Enemy vs pillar separation
+        var pk = 0
+        while pk < pillars.length:
+          ph = phys.circle_vs_rect(nx, ny, en.radius, pillars[pk])
+          if ph.hit:
+            nx += ph.nx * ph.penetration
+            ny += ph.ny * ph.penetration
+          pk += 1
+
+        # Enemy firing patterns
+        var ncd = en.fire_cd - dt
+        if ncd <= 0.0:
+          if en.kind == ENEMY_ORBITER and dist < 560.0:
+            spawn_bullet(false, nx + dir_x * 20.0, ny + dir_y * 20.0, dir_x * 360.0, dir_y * 360.0, 10, 0x52FF9A to u32, 2.2)
+            ncd = 1.45
+          else:
+            if en.kind == ENEMY_BOSS:
+              # 7-way radial plasma fan volley!
+              var k = -3
+              while k <= 3:
+                fa = ang + (k to double) * 0.22
+                spawn_bullet(false, nx + m.f_cos(fa) * 44.0, ny + m.f_sin(fa) * 44.0, m.f_cos(fa) * 340.0, m.f_sin(fa) * 340.0, 12, 0xFF4AD2 to u32, 2.6)
+                k += 1
+              ncd = 1.25
+            else:
+              ncd = 1.5
+
+        # Enemy vs player collision
+        if phys.circle_overlap(nx, ny, en.radius, px, py, 18.0):
+          apply_player_damage(if en.kind == ENEMY_BOMBER: 22 else: 12)
+          nvx -= dir_x * 260.0
+          nvy -= dir_y * 260.0
+
+        nf = m.f_max(0.0, en.hit_flash - dt)
+        enemies[ei] = Enemy(
+          alive: true, kind: en.kind, x: nx, y: ny, vx: nvx, vy: nvy,
+          angle: ang, hp: en.hp, max_hp: en.max_hp, radius: en.radius, fire_cd: ncd, hit_flash: nf
+        )
+      ei += 1
+
+    # Next wave trigger
+    if alive_enemies == 0:
+      wave_spawn_cd -= dt
+      if wave_spawn_cd <= 0.0:
+        spawn_wave(wave + 1)
+        wave_spawn_cd = 1.2
+
+    # 4. Update Collectible Star Cores (magnetic pull!)
+    var gi = 0
+    while gi < gems.length:
+      g = gems[gi]
+      if g.alive:
+        nl = g.life - dt
+        dx = px - g.x
+        dy = py - g.y
+        d = m.f_sqrt(dx * dx + dy * dy)
+        var nvx = g.vx * m.f_max(0.0, 1.0 - dt * 3.0)
+        var nvy = g.vy * m.f_max(0.0, 1.0 - dt * 3.0)
+        if d < 220.0 and d > 1.0:
+          pull = (1.0 - d / 220.0) * 950.0
+          nvx += (dx / d) * pull * dt
+          nvy += (dy / d) * pull * dt
+        nx = g.x + nvx * dt
+        ny = g.y + nvy * dt
+        if d < 26.0:
+          score += g.value * combo
+          pnova = m.f_min(100.0, pnova + 6.0)
+          particles.emit(nx, ny, 0.0, -40.0, 0.25, 5.0, g.color, fx.PK_GLOW)
+          gems[gi] = Gem(alive: false, x: nx, y: ny, vx: 0.0, vy: 0.0, value: g.value, life: 0.0, color: g.color)
+        else:
+          gems[gi] = Gem(alive: nl > 0.0, x: nx, y: ny, vx: nvx, vy: nvy, value: g.value, life: nl, color: g.color)
+      gi += 1
+
+    particles.update(dt)
+    cam = cam_mod.camera_update(cam, px, py, eng.width(), eng.height(), WORLD_W, WORLD_H, dt)
+
+  public apply_player_damage(dmg: int) -> void:
+    if phit_flash > 0.05:
+      return
+    phit_flash = 0.25
+    cam = cam_mod.camera_add_trauma(cam, 0.35)
+    if pshield >= (dmg to double):
+      pshield -= (dmg to double)
+    else:
+      rem = dmg - (pshield to int)
+      pshield = 0.0
+      php -= rem
+    if php <= 0 and not ai_pilot:
+      php = 0
+      state = STATE_OVER
+      particles.shockwave(px, py, 200.0, 0xFF3A5C to u32, 0.65)
+      rng = particles.burst(px, py, 60, 80.0, 360.0, 0xFF4568 to u32, 0xFFD84D to u32, rng)
+    else:
+      if php < 35 and ai_pilot:
+        php = 85
+
+  public draw_rotated_ship(c: gfx.Canvas, sx: int, sy: int, angle: double, scale: double, hull: u32, wing: u32, cockpit: u32) -> void:
+    nose = m.vec2_rotate(m.vec2(22.0 * scale, 0.0), angle)
+    lw   = m.vec2_rotate(m.vec2(-14.0 * scale, -15.0 * scale), angle)
+    rw   = m.vec2_rotate(m.vec2(-14.0 * scale,  15.0 * scale), angle)
+    tail = m.vec2_rotate(m.vec2(-8.0 * scale,   0.0), angle)
+    ck0  = m.vec2_rotate(m.vec2(10.0 * scale,   0.0), angle)
+    ck1  = m.vec2_rotate(m.vec2(-2.0 * scale,  -5.0 * scale), angle)
+    ck2  = m.vec2_rotate(m.vec2(-2.0 * scale,   5.0 * scale), angle)
+
+    gfx.fill_triangle(c, sx + (nose.x to int), sy + (nose.y to int), sx + (lw.x to int), sy + (lw.y to int), sx + (tail.x to int), sy + (tail.y to int), hull)
+    gfx.fill_triangle(c, sx + (nose.x to int), sy + (nose.y to int), sx + (tail.x to int), sy + (tail.y to int), sx + (rw.x to int), sy + (rw.y to int), wing)
+    gfx.fill_triangle(c, sx + (ck0.x to int), sy + (ck0.y to int), sx + (ck1.x to int), sy + (ck1.y to int), sx + (ck2.x to int), sy + (ck2.y to int), cockpit)
+
+  public render() -> void:
+    c = eng.canvas()
+    # 1. Deep space gradient + parallax glowing nebulae + twinkling starfield
+    gfx.clear_gradient(c, 0x050916 to u32, 0x0B1026 to u32)
+
+    var ni = 0
+    while ni < nebulae.length:
+      nb = nebulae[ni]
+      nx = (nb.x - cam.x * 0.45) to int
+      ny = (nb.y - cam.y * 0.45) to int
+      gfx.fill_glow(c, nx, ny, nb.radius, nb.color, nb.intensity)
+      ni += 1
+
+    # Tactical subtle arena grid
+    gfx.draw_grid(c, cam.x, cam.y, 96, 0x1D3558 to u32, 36)
+
+    # Parallax stars
+    var si = 0
+    while si < stars.length:
+      st = stars[si]
+      sx = (((st.x - cam.x * st.depth) to int) % c.width + c.width) % c.width
+      sy = (((st.y - cam.y * st.depth) to int) % c.height + c.height) % c.height
+      twinkle = 140 + ((m.f_sin(time_s * 3.0 + st.phase) * 90.0) to int)
+      if st.size >= 2:
+        gfx.fill_rect(c, sx, sy, 2, 2, st.color, twinkle)
+      else:
+        gfx.blend_px(c, sx, sy, st.color, twinkle)
+      si += 1
+
+    # Arena glowing energy border
+    bx0 = cam_mod.camera_screen_x(cam, 24.0)
+    by0 = cam_mod.camera_screen_y(cam, 24.0)
+    gfx.stroke_rect(c, bx0, by0, (WORLD_W - 48.0) to int, (WORLD_H - 48.0) to int, 0x2DD4FF to u32, 160)
+    gfx.stroke_rect(c, bx0 - 2, by0 - 2, (WORLD_W - 44.0) to int, (WORLD_H - 44.0) to int, 0x165A8A to u32, 110)
+
+    # 2. Orbital Energy Pillars
+    var pi = 0
+    while pi < pillars.length:
+      r = pillars[pi]
+      rx = cam_mod.camera_screen_x(cam, r.x)
+      ry = cam_mod.camera_screen_y(cam, r.y)
+      rw = r.w to int
+      rh = r.h to int
+      gfx.fill_glow(c, rx + rw ~/ 2, ry + rh ~/ 2, 82, 0x1866A8 to u32, 72)
+      gfx.fill_rect(c, rx, ry, rw, rh, 0x111C33 to u32, 245)
+      gfx.fill_rect(c, rx + 8, ry + 8, rw - 16, rh - 16, 0x192A4C to u32, 255)
+      gfx.stroke_rect(c, rx, ry, rw, rh, 0x38C6FF to u32, 210)
+      pulse_r = 14 + ((m.f_sin(time_s * 3.2 + (pi to double)) * 3.0) to int)
+      gfx.fill_circle(c, rx + rw ~/ 2, ry + rh ~/ 2, pulse_r, 0x2CE6FF to u32, 190)
+      gfx.fill_circle(c, rx + rw ~/ 2, ry + rh ~/ 2, 6, 0xE6FFFF to u32, 255)
+      pi += 1
+
+    # 3. Collectible Star Cores
+    var gi = 0
+    while gi < gems.length:
+      g = gems[gi]
+      if g.alive:
+        gx = cam_mod.camera_screen_x(cam, g.x)
+        gy = cam_mod.camera_screen_y(cam, g.y)
+        gfx.fill_glow(c, gx, gy, 18, g.color, 130)
+        gfx.fill_triangle(c, gx, gy - 7, gx + 6, gy, gx, gy + 7, g.color)
+        gfx.fill_triangle(c, gx, gy - 7, gx - 6, gy, gx, gy + 7, 0xFFFFFF to u32, 210)
+      gi += 1
+
+    # 4. Glowing Laser & Plasma Projectiles
+    var bi = 0
+    while bi < bullets.length:
+      bl = bullets[bi]
+      if bl.alive:
+        x0 = cam_mod.camera_screen_x(cam, bl.px)
+        y0 = cam_mod.camera_screen_y(cam, bl.py)
+        x1 = cam_mod.camera_screen_x(cam, bl.x)
+        y1 = cam_mod.camera_screen_y(cam, bl.y)
+        if bl.from_player:
+          gfx.draw_beam(c, x0, y0, x1, y1, bl.color, 0xFFFFFF to u32)
+        else:
+          gfx.fill_glow(c, x1, y1, 16, bl.color, 150)
+          gfx.fill_circle(c, x1, y1, 5, bl.color, 255)
+          gfx.fill_circle(c, x1, y1, 2, 0xFFFFFF to u32, 255)
+      bi += 1
+
+    # 5. Enemies & Boss Dreadnought
+    var ei = 0
+    while ei < enemies.length:
+      en = enemies[ei]
+      if en.alive:
+        ex = cam_mod.camera_screen_x(cam, en.x)
+        ey = cam_mod.camera_screen_y(cam, en.y)
+        flash = en.hit_flash > 0.0
+        if en.kind == ENEMY_INTERCEPTOR:
+          gfx.fill_glow(c, ex, ey, 30, 0xFF2855 to u32, 95)
+          hull = if flash: 0xFFFFFF to u32 else: 0xFF365E to u32
+          wing = if flash: 0xFFE6EE to u32 else: 0xB81D42 to u32
+          draw_rotated_ship(c, ex, ey, en.angle, 0.92, hull, wing, 0xFFE082 to u32)
+        else:
+          if en.kind == ENEMY_ORBITER:
+            gfx.fill_glow(c, ex, ey, 34, 0x20FF88 to u32, 95)
+            hull = if flash: 0xFFFFFF to u32 else: 0x28E08C to u32
+            wing = if flash: 0xD8FFE8 to u32 else: 0x128C5A to u32
+            draw_rotated_ship(c, ex, ey, en.angle, 1.05, hull, wing, 0xA8FFE0 to u32)
+            gfx.draw_ring(c, ex, ey, 16, 1, 0x45FFAC to u32, 130, true)
+          else:
+            if en.kind == ENEMY_BOMBER:
+              gfx.fill_glow(c, ex, ey, 46, 0xFF9922 to u32, 120)
+              col = if flash: 0xFFFFFF to u32 else: 0xFF9922 to u32
+              gfx.fill_circle(c, ex, ey, 20, col, 240)
+              gfx.draw_ring(c, ex, ey, 24, 2, 0xFFD966 to u32, 180, true)
+              gfx.fill_circle(c, ex, ey, 8, 0xFFF3B8 to u32, 255)
+            else:
+              # Boss Dreadnought!
+              gfx.fill_glow(c, ex, ey, 115, 0xE628B8 to u32, 135)
+              gfx.draw_ring(c, ex, ey, 60, 2, 0xFF66E0 to u32, 190, true)
+              gfx.draw_ring(c, ex, ey, 46, 2, 0xFFD84D to u32, 170, true)
+              hull = if flash: 0xFFFFFF to u32 else: 0xD62498 to u32
+              wing = if flash: 0xFFE6FA to u32 else: 0x7A166E to u32
+              draw_rotated_ship(c, ex, ey, en.angle, 2.4, hull, wing, 0xFFE066 to u32)
+              draw_rotated_ship(c, ex, ey, en.angle + m.PI * 0.5, 1.5, 0xFF8C24 to u32, 0xB84610 to u32, 0xFFFFFF to u32)
+        # Mini HP bar above damaged enemies
+        if en.hp < en.max_hp and en.kind != ENEMY_BOSS:
+          bw = 36
+          eng.hud_bar(c, ex - bw ~/ 2, ey - (en.radius to int) - 12, bw, 5, (en.hp to double) / (en.max_hp to double), 0xFF4D6A to u32)
+      ei += 1
+
+    # 6. Player Starfighter + Energy Shield + Aim Reticle
+    if state == STATE_PLAYING:
+      sx = cam_mod.camera_screen_x(cam, px)
+      sy = cam_mod.camera_screen_y(cam, py)
+      gfx.fill_glow(c, sx, sy, 52, 0x1CC8FF to u32, 115)
+      if pshield > 15.0:
+        gfx.draw_ring(c, sx, sy, 26, 1, 0x45E6FF to u32, ((pshield / 100.0) * 140.0) to int, true)
+      hull = if phit_flash > 0.0: 0xFFFFFF to u32 else: 0x38D6FF to u32
+      wing = if phit_flash > 0.0: 0xFFE6E6 to u32 else: 0x1A78E8 to u32
+      draw_rotated_ship(c, sx, sy, pangle, 1.15, hull, wing, 0xFFF2A8 to u32)
+      # Subtle targeting laser sight
+      aim_x = sx + (m.f_cos(pangle) * 95.0) to int
+      aim_y = sy + (m.f_sin(pangle) * 95.0) to int
+      gfx.draw_line(c, sx + (m.f_cos(pangle) * 26.0) to int, sy + (m.f_sin(pangle) * 26.0) to int, aim_x, aim_y, 0x38F2FF to u32, 70, true)
+
+    # 7. Particles & Shockwaves (on top for brilliant additive glow!)
+    particles.render(c, cam)
+
+    # 8. HUD & Overlays (Arabic / English via quds_ui TrueType Shaper)
+    render_hud(c)
+
+  public render_hud(c: gfx.Canvas) -> void:
+    w = c.width
+    h = c.height
+
+    if state == STATE_TITLE:
+      pw = 620
+      ph = 370
+      px0 = (w - pw) ~/ 2
+      py0 = (h - ph) ~/ 2
+      eng.hud_panel(px0, py0, pw, ph, 16, 0x0A1224, 225, 0x38C6FF)
+      if arabic:
+        eng.hud_text_centered(w ~/ 2, py0 + 34, "قدس ستار فورج", 0x56F0FF, 3, true)
+        eng.hud_text_centered(w ~/ 2, py0 + 96, "محرك ألعاب مستقل بلغة قدس — رسوميات فورية بدون حجز ذاكرة", 0xC8DCFF, 1, false)
+        eng.hud_text_centered(w ~/ 2, py0 + 148, "WASD / الأسهم: حركة   •   الماوس / Space: إطلاق   •   E: نبضة نوفا", 0x9BB8E0, 1, false)
+        eng.hud_text_centered(w ~/ 2, py0 + 182, "L: تبديل اللغة (عربي / English)   •   ESC: خروج", 0x9BB8E0, 1, false)
+        eng.hud_panel(w ~/ 2 - 200, py0 + 236, 400, 56, 12, 0x165E9E, 240, 0x56F0FF)
+        eng.hud_text_centered(w ~/ 2, py0 + 250, "اضغط Enter أو انقر للبدء", 0xFFFFFF, 2, true)
+        eng.hud_text_centered(w ~/ 2, py0 + 318, "المنصة: " + eng.platform_name(), 0x7BA4D8, 1, false)
+      else:
+        eng.hud_text_centered(w ~/ 2, py0 + 34, "QUDS STARFORGE", 0x56F0FF, 3, true)
+        eng.hud_text_centered(w ~/ 2, py0 + 96, "Pure-Quds Game Engine — Zero-Alloc ARGB32 Software Renderer", 0xC8DCFF, 1, false)
+        eng.hud_text_centered(w ~/ 2, py0 + 148, "WASD / Arrows: Move  •  Mouse / Space: Fire  •  E: Nova Pulse", 0x9BB8E0, 1, false)
+        eng.hud_text_centered(w ~/ 2, py0 + 182, "L: Toggle Arabic / English  •  ESC: Quit", 0x9BB8E0, 1, false)
+        eng.hud_panel(w ~/ 2 - 200, py0 + 236, 400, 56, 12, 0x165E9E, 240, 0x56F0FF)
+        eng.hud_text_centered(w ~/ 2, py0 + 250, "Press ENTER or Click to Launch", 0xFFFFFF, 2, true)
+        eng.hud_text_centered(w ~/ 2, py0 + 318, "Host: " + eng.platform_name(), 0x7BA4D8, 1, false)
+      return
+
+    # Top-Left Status Panel (HP, Shield, Nova)
+    eng.hud_panel(16, 16, 290, 118, 12, 0x0A1224, 210, 0x2B4D7A)
+    if arabic:
+      eng.hud_text(30, 24, "الهيكل", 0xFF8AA0, 1, true)
+      eng.hud_text(30, 56, "الدرع", 0x56F0FF, 1, true)
+      eng.hud_text(30, 88, "طاقة نوفا", 0xE296FF, 1, true)
+    else:
+      eng.hud_text(30, 24, "HULL", 0xFF8AA0, 1, true)
+      eng.hud_text(30, 56, "SHIELD", 0x56F0FF, 1, true)
+      eng.hud_text(30, 88, "NOVA", 0xE296FF, 1, true)
+    eng.hud_bar(c, 112, 28, 178, 14, (php to double) / (pmax_hp to double), 0xFF4568 to u32)
+    eng.hud_bar(c, 112, 60, 178, 14, pshield / 100.0, 0x38E2FF to u32)
+    eng.hud_bar(c, 112, 92, 178, 14, pnova / 100.0, 0xD26AFF to u32)
+
+    # Top-Right Score, Wave, Combo & Live Performance Telemetry
+    eng.hud_panel(w - 310, 16, 294, 118, 12, 0x0A1224, 210, 0x2B4D7A)
+    fps_i = last_fps to int
+    ms_tenths = (last_render_ms * 10.0) to int
+    ms_str = "{ms_tenths ~/ 10}.{ms_tenths % 10}"
+    if arabic:
+      eng.hud_text(w - 294, 24, "النقاط: {score}   (x{combo})", 0xFFE270, 1, true)
+      eng.hud_text(w - 294, 52, "الموجة: {wave}   •   الإصابات: {kills}", 0xC8E4FF, 1, false)
+      eng.hud_text(w - 294, 80, "الأداء: {fps_i} FPS  |  رسم: {ms_str} ms", 0x58FFA8, 1, false)
+      eng.hud_text(w - 294, 104, "الجسيمات: {particles.active_count}  •  [L] English", 0x8BA8CC, 1, false)
+    else:
+      eng.hud_text(w - 294, 24, "SCORE: {score}   (x{combo})", 0xFFE270, 1, true)
+      eng.hud_text(w - 294, 52, "WAVE: {wave}   •   KILLS: {kills}", 0xC8E4FF, 1, false)
+      eng.hud_text(w - 294, 80, "PERF: {fps_i} FPS  |  RENDER: {ms_str} ms", 0x58FFA8, 1, false)
+      eng.hud_text(w - 294, 104, "PARTICLES: {particles.active_count}  •  [L] عربي", 0x8BA8CC, 1, false)
+
+    # Top-Center Boss Health Bar when Dreadnought is active
+    if boss_active:
+      bw = 460
+      bx = (w - bw) ~/ 2
+      eng.hud_panel(bx - 16, 16, bw + 32, 58, 12, 0x1A0B24, 225, 0xFF4AD2)
+      boss_title = if arabic: "المدمرة القيادية — زعيم الموجة {wave}" else: "CITADEL DREADNOUGHT — WAVE {wave} BOSS"
+      eng.hud_text_centered(w ~/ 2, 22, boss_title, 0xFF88E8, 1, true)
+      eng.hud_bar(c, bx, 46, bw, 16, (boss_hp to double) / (boss_max_hp to double), 0xFF3AC8 to u32)
+
+    # Bottom-Right Tactical Radar Minimap
+    mw = 186
+    mh = 122
+    mx = w - mw - 18
+    my = h - mh - 18
+    eng.hud_panel(mx, my, mw, mh, 10, 0x071020, 215, 0x2B5888)
+    var rpi = 0
+    while rpi < pillars.length:
+      pr = pillars[rpi]
+      rx = mx + 6 + ((pr.x / WORLD_W) * ((mw - 12) to double)) to int
+      ry = my + 6 + ((pr.y / WORLD_H) * ((mh - 12) to double)) to int
+      gfx.fill_rect(c, rx, ry, 7, 7, 0x2E78B8 to u32, 210)
+      rpi += 1
+    var rei = 0
+    while rei < enemies.length:
+      en = enemies[rei]
+      if en.alive:
+        ex = mx + 6 + ((en.x / WORLD_W) * ((mw - 12) to double)) to int
+        ey = my + 6 + ((en.y / WORLD_H) * ((mh - 12) to double)) to int
+        ec = if en.kind == ENEMY_BOSS: 0xFF4AD2 to u32 else: 0xFF4868 to u32
+        esz = if en.kind == ENEMY_BOSS: 6 else: 3
+        gfx.fill_rect(c, ex - esz ~/ 2, ey - esz ~/ 2, esz, esz, ec, 255)
+      rei += 1
+    p_rx = mx + 6 + ((px / WORLD_W) * ((mw - 12) to double)) to int
+    p_ry = my + 6 + ((py / WORLD_H) * ((mh - 12) to double)) to int
+    gfx.fill_rect(c, p_rx - 2, p_ry - 2, 5, 5, 0x45F6FF to u32, 255)
+
+    if state == STATE_OVER:
+      pw = 480
+      ph = 220
+      ox = (w - pw) ~/ 2
+      oy = (h - ph) ~/ 2
+      eng.hud_panel(ox, oy, pw, ph, 14, 0x160A18, 235, 0xFF4868)
+      if arabic:
+        eng.hud_text_centered(w ~/ 2, oy + 32, "انتهت المعركة", 0xFF5E7E, 3, true)
+        eng.hud_text_centered(w ~/ 2, oy + 104, "النتيجة النهائية: {score}  •  الموجة: {wave}", 0xFFE270, 2, true)
+        eng.hud_text_centered(w ~/ 2, oy + 158, "اضغط R لإعادة اللعب أو ESC للخروج", 0xC8DCFF, 1, false)
+      else:
+        eng.hud_text_centered(w ~/ 2, oy + 32, "MISSION FAILED", 0xFF5E7E, 3, true)
+        eng.hud_text_centered(w ~/ 2, oy + 104, "FINAL SCORE: {score}  •  WAVE: {wave}", 0xFFE270, 2, true)
+        eng.hud_text_centered(w ~/ 2, oy + 158, "Press R to Restart or ESC to Quit", 0xC8DCFF, 1, false)
+
+new_game() -> GameWorld:
+  var stars: List<Star> = []
+  var nebulae: List<Nebula> = []
+  var pillars: List<m.Rect> = []
+  var bullets: List<Bullet> = []
+  var enemies: List<Enemy> = []
+  var gems: List<Gem> = []
+  bullets.reserve(320)
+  enemies.reserve(64)
+  gems.reserve(64)
+  var g = GameWorld(
+    state: STATE_TITLE, arabic: true, ai_pilot: false, time_s: 0.0,
+    rng: m.rng_new(0x57A8F086E1234567 to u64),
+    cam: cam_mod.camera_new(0.0, 0.0),
+    particles: fx.particle_pool_new(600),
+    stars: stars, nebulae: nebulae, pillars: pillars,
+    bullets: bullets, enemies: enemies, gems: gems,
+    px: WORLD_W * 0.5, py: WORLD_H * 0.5, pvx: 0.0, pvy: 0.0, pangle: 0.0,
+    php: 100, pmax_hp: 100, pshield: 100.0, pnova: 65.0, pfire_cd: 0.0, phit_flash: 0.0, thrusting: false,
+    score: 0, wave: 1, combo: 1, combo_timer: 0.0, kills: 0, wave_spawn_cd: 0.5,
+    boss_active: false, boss_hp: 0, boss_max_hp: 1,
+    last_fps: 60.0, last_frame_ms: 16.0, last_render_ms: 4.0, last_update_ms: 0.5
+  )
+  g.init_environment()
+  return g
+
+run_benchmark(frames: int) -> void:
+  if not eng.init("Quds Starforge Benchmark", SCREEN_W, SCREEN_H):
+    print "failed to init engine"
+    return
+  var g = new_game()
+  g.ai_pilot = true
+  g.state = STATE_PLAYING
+  g.reset_match()
+  g.spawn_wave(3) # Spawn Boss + heavy combat wave immediately for real stress!
+
+  t_start = eng.now_us()
+  var sum_upd_us = 0
+  var sum_ren_us = 0
+  var peak_particles = 0
+  var f = 0
+  while f < frames:
+    u0 = eng.now_us()
+    g.update(1.0 / 60.0)
+    u1 = eng.now_us()
+    g.render()
+    u2 = eng.now_us()
+    sum_upd_us += (u1 - u0)
+    sum_ren_us += (u2 - u1)
+    if g.particles.active_count > peak_particles:
+      peak_particles = g.particles.active_count
+    f += 1
+  t_end = eng.now_us()
+  total_us = m.i_max(1, t_end - t_start)
+  avg_fps = ((frames to double) * 1000000.0) / (total_us to double)
+  avg_frame_ms = (total_us to double) / ((frames to double) * 1000.0)
+  avg_upd_ms = (sum_upd_us to double) / ((frames to double) * 1000.0)
+  avg_ren_ms = (sum_ren_us to double) / ((frames to double) * 1000.0)
+  mpix_s = (avg_fps * ((SCREEN_W * SCREEN_H) to double)) / 1000000.0
+  print "=== Quds Starforge 1280x720 Pure-Quds Software Render Benchmark ==="
+  print "frames={frames} resolution={SCREEN_W}x{SCREEN_H} peak_particles={peak_particles} score={g.score} kills={g.kills}"
+  print "avg_fps={avg_fps to int} avg_frame_ms={avg_frame_ms} avg_update_ms={avg_upd_ms} avg_render_ms={avg_ren_ms} mpixels_per_sec={mpix_s to int}"
+  eng.shutdown()
+
+run_demo_shots(out_dir: String) -> void:
+  if not eng.init("قدس ستار فورج — Quds Starforge", SCREEN_W, SCREEN_H):
+    print "failed to init engine"
+    return
+  var g = new_game()
+  g.ai_pilot = true
+
+  # Shot 1: Arabic Title Screen with live nebula + starfield
+  var f = 0
+  while f < 20:
+    g.update(1.0 / 60.0)
+    f += 1
+  g.render()
+  eng.present()
+  _ok1 = eng.save_screenshot_bmp("{out_dir}/starforge_title_ar.bmp")
+
+  # Shot 2: Wave 2 Active Combat in Arabic (glowing beams, particles, HUD, radar)
+  g.state = STATE_PLAYING
+  g.reset_match()
+  g.spawn_wave(2)
+  var sum_ren_us = 0
+  var sum_upd_us = 0
+  var shot2_frames = 85
+  var s2 = 0
+  while s2 < shot2_frames:
+    t0 = eng.now_us()
+    g.update(1.0 / 60.0)
+    t1 = eng.now_us()
+    if s2 == 72:
+      g.pnova = 100.0
+      g.trigger_nova_pulse()
+    g.render()
+    t2 = eng.now_us()
+    sum_upd_us += (t1 - t0)
+    sum_ren_us += (t2 - t1)
+    g.last_update_ms = (t1 - t0) to double / 1000.0
+    g.last_render_ms = (t2 - t1) to double / 1000.0
+    g.last_fps = 1000000.0 / (m.i_max(1, t2 - t0) to double)
+    s2 += 1
+  g.render()
+  eng.present()
+  _ok2 = eng.save_screenshot_bmp("{out_dir}/starforge_combat_ar.bmp")
+
+  # Shot 3: Wave 3 Boss Dreadnought Battle in Arabic (massive boss, radial plasma fan, shockwaves)
+  g.spawn_wave(3)
+  var s3 = 0
+  while s3 < 65:
+    t0 = eng.now_us()
+    g.update(1.0 / 60.0)
+    t1 = eng.now_us()
+    if s3 == 54:
+      g.pnova = 100.0
+      g.trigger_nova_pulse()
+    g.render()
+    t2 = eng.now_us()
+    g.last_update_ms = (t1 - t0) to double / 1000.0
+    g.last_render_ms = (t2 - t1) to double / 1000.0
+    g.last_fps = 1000000.0 / (m.i_max(1, t2 - t0) to double)
+    s3 += 1
+  g.render()
+  eng.present()
+  _ok3 = eng.save_screenshot_bmp("{out_dir}/starforge_boss_ar.bmp")
+
+  # Shot 4: English Tactical HUD Boss Combat
+  g.arabic = false
+  var s4 = 0
+  while s4 < 22:
+    t0 = eng.now_us()
+    g.update(1.0 / 60.0)
+    t1 = eng.now_us()
+    g.render()
+    t2 = eng.now_us()
+    g.last_update_ms = (t1 - t0) to double / 1000.0
+    g.last_render_ms = (t2 - t1) to double / 1000.0
+    g.last_fps = 1000000.0 / (m.i_max(1, t2 - t0) to double)
+    s4 += 1
+  g.render()
+  eng.present()
+  _ok4 = eng.save_screenshot_bmp("{out_dir}/starforge_boss_en.bmp")
+
+  avg_ren_ms = (sum_ren_us to double) / ((shot2_frames to double) * 1000.0)
+  avg_upd_ms = (sum_upd_us to double) / ((shot2_frames to double) * 1000.0)
+  print "Demo shots captured to {out_dir} | avg_update_ms={avg_upd_ms} avg_render_ms={avg_ren_ms} score={g.score} kills={g.kills} particles={g.particles.active_count}"
+  eng.shutdown()
+
+main():
+  argc = env.arg_count()
+  if argc >= 2:
+    arg1 = env.arg(1)
+    if arg1 == "--bench":
+      frames = if argc >= 3: env.arg(2).toInt().unwrapOr(240) else: 240
+      run_benchmark(frames)
+      return
+    if arg1 == "--demo-shots":
+      dir = if argc >= 3: env.arg(2) else: "/tmp"
+      run_demo_shots(dir)
+      return
+
+  if not eng.init("قدس ستار فورج — Quds Starforge", SCREEN_W, SCREEN_H):
+    print "Failed to initialize window"
+    return
+  var g = new_game()
+  var prev_us = eng.now_us()
+  while eng.is_running():
+    t0 = eng.now_us()
+    dt = m.f_clamp(((t0 - prev_us) to double) / 1000000.0, 0.001, 0.05)
+    prev_us = t0
+
+    eng.poll_events()
+    var k = eng.poll_key()
+    while k != 0:
+      if k == eng.KEY_ESC:
+        eng.shutdown()
+        return
+      if k == eng.KEY_L or k == 76:
+        g.arabic = not g.arabic
+      if g.state == STATE_TITLE and (k == eng.KEY_ENTER or k == eng.KEY_SPACE):
+        g.state = STATE_PLAYING
+        g.reset_match()
+      if g.state == STATE_OVER and (k == eng.KEY_R or k == 82 or k == eng.KEY_ENTER):
+        g.state = STATE_PLAYING
+        g.reset_match()
+      k = eng.poll_key()
+
+    if g.state == STATE_TITLE and eng.mouse_clicked():
+      g.state = STATE_PLAYING
+      g.reset_match()
+
+    u0 = eng.now_us()
+    g.update(dt)
+    u1 = eng.now_us()
+    g.render()
+    u2 = eng.now_us()
+    eng.present()
+    u3 = eng.now_us()
+
+    g.last_update_ms = ((u1 - u0) to double) / 1000.0
+    g.last_render_ms = ((u2 - u1) to double) / 1000.0
+    g.last_frame_ms = ((u3 - t0) to double) / 1000.0
+    g.last_fps = 1000000.0 / (m.i_max(1, u3 - t0) to double)
+
+    rem_ms = 16 - ((u3 - t0) ~/ 1000)
+    if rem_ms > 1:
+      eng.sleep_ms(rem_ms)
+
+  eng.shutdown()

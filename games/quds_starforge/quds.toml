@@ -1,0 +1,10 @@
+[package]
+name = "quds_starforge"
+version = "1.0.0"
+entry = "src/main.quds"
+
+[build]
+opt = "release"
+
+[dependencies]
+quds_engine = { path = "../../packages/quds_engine" }

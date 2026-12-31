@@ -64,6 +64,11 @@ void    qui_code_text(int64_t x, int64_t y, QudsString text, int64_t rgb, int64_
 void    qui_code_text_bold(int64_t x, int64_t y, QudsString text, int64_t rgb, int64_t scale);
 int64_t qui_code_text_width(QudsString text, int64_t scale);
 
+/* Low-level real-time surface & game timing hooks */
+uint32_t *qui_framebuffer(void);
+bool      qui_key_down(int64_t code);
+int64_t   qui_time_us(void);
+
 #ifdef __cplusplus
 }
 #endif

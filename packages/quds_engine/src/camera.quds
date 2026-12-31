@@ -1,0 +1,49 @@
+# Quds Engine — 2D Camera with Smooth Follow & Screen Shake Trauma
+
+use math2d as m
+
+public value class Camera2D:
+  x: double
+  y: double
+  shake_trauma: double
+  shake_ox: double
+  shake_oy: double
+  rng: m.Rng
+
+public @noalloc camera_new(x: double = 0.0, y: double = 0.0) -> Camera2D:
+  return Camera2D(
+    x: x, y: y,
+    shake_trauma: 0.0, shake_ox: 0.0, shake_oy: 0.0,
+    rng: m.rng_new(0xC0FFEE123456789A to u64)
+  )
+
+public @noalloc camera_add_trauma(cam: Camera2D, amount: double) -> Camera2D:
+  nt = m.f_clamp(cam.shake_trauma + amount, 0.0, 1.0)
+  return Camera2D(
+    x: cam.x, y: cam.y,
+    shake_trauma: nt, shake_ox: cam.shake_ox, shake_oy: cam.shake_oy,
+    rng: cam.rng
+  )
+
+public @noalloc camera_update(cam: Camera2D, target_x: double, target_y: double, view_w: int, view_h: int, world_w: double, world_h: double, dt: double) -> Camera2D:
+  desired_x = m.f_clamp(target_x - (view_w to double) * 0.5, 0.0, m.f_max(0.0, world_w - (view_w to double)))
+  desired_y = m.f_clamp(target_y - (view_h to double) * 0.5, 0.0, m.f_max(0.0, world_h - (view_h to double)))
+  smooth = m.f_clamp(dt * 8.0, 0.0, 1.0)
+  nx = m.f_lerp(cam.x, desired_x, smooth)
+  ny = m.f_lerp(cam.y, desired_y, smooth)
+  var tr = m.f_max(0.0, cam.shake_trauma - dt * 1.9)
+  var r = m.rng_next(cam.rng)
+  var ox = 0.0
+  var oy = 0.0
+  if tr > 0.01:
+    mag = tr * tr * 16.0
+    ox = m.rng_range(r, 0.0 - mag, mag)
+    r = m.rng_next(r)
+    oy = m.rng_range(r, 0.0 - mag, mag)
+  return Camera2D(x: nx, y: ny, shake_trauma: tr, shake_ox: ox, shake_oy: oy, rng: r)
+
+public @noalloc camera_screen_x(cam: Camera2D, wx: double) -> int:
+  return (wx - cam.x + cam.shake_ox) to int
+
+public @noalloc camera_screen_y(cam: Camera2D, wy: double) -> int:
+  return (wy - cam.y + cam.shake_oy) to int

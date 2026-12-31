@@ -1,0 +1,133 @@
+# Quds Engine — Reusable Modular 2D/Systems Game Engine Package (100% Pure Quds)
+# Uses quds_ui for cross-platform X11/Win32 windowing & Arabic/Latin TrueType HUD text,
+# while performing all rendering, lighting, particles, physics, and simulation in pure Quds.
+
+use quds_ui as ui
+use math2d as m
+use renderer as gfx
+use physics as phys
+use camera as cam
+use particles as fx
+use pathfinding as nav
+use proj3d as p3d
+use audio_synth as synth
+
+public const KEY_W: int     = 119
+public const KEY_A: int     = 97
+public const KEY_S: int     = 115
+public const KEY_D: int     = 100
+public const KEY_P: int     = 112
+public const KEY_L: int     = 108
+public const KEY_R: int     = 114
+public const KEY_Q: int     = 113
+public const KEY_SPACE: int = 32
+public const KEY_ENTER: int = 13
+public const KEY_ESC: int   = 27
+public const KEY_UP: int    = 1001
+public const KEY_DOWN: int  = 1002
+public const KEY_LEFT: int  = 1005
+public const KEY_RIGHT: int = 1006
+
+public value class EngineConfig:
+  title: String
+  width: int
+  height: int
+  target_fps: int
+
+public value class FrameStats:
+  frame_count: int
+  fps: double
+  frame_ms: double
+  render_ms: double
+  update_ms: double
+
+public init(title: String, width: int = 1280, height: int = 720) -> bool:
+  return ui.init_window(title, width, height)
+
+public shutdown() -> void:
+  ui.shutdown()
+
+public is_running() -> bool:
+  return ui.is_running()
+
+public poll_events() -> void:
+  ui.poll_events()
+
+public present() -> void:
+  ui.present()
+
+public sleep_ms(ms: int) -> void:
+  ui.sleep_ms(ms)
+
+public save_screenshot_bmp(path: String) -> bool:
+  return ui.save_bmp(path)
+
+public width() -> int:
+  return ui.width()
+
+public height() -> int:
+  return ui.height()
+
+public canvas() -> gfx.Canvas:
+  return gfx.canvas_new(ui.framebuffer(), ui.width(), ui.height())
+
+public now_us() -> int:
+  return ui.time_us()
+
+public key_down(code: int) -> bool:
+  return ui.key_down(code)
+
+public poll_key() -> int:
+  return ui.poll_key()
+
+public mouse_x() -> int:
+  return ui.mouse_x()
+
+public mouse_y() -> int:
+  return ui.mouse_y()
+
+public mouse_down() -> bool:
+  return ui.mouse_down()
+
+public mouse_clicked() -> bool:
+  return ui.mouse_clicked()
+
+public platform_name() -> String:
+  return ui.platform_name()
+
+# Crisp HUD text & rounded UI panels (with full Arabic shaping + BiDi via quds_ui)
+public hud_panel(x: int, y: int, w: int, h: int, radius: int = 10, bg: int = 0x0E1525, alpha: int = 205, border: int = 0x2A456B) -> void:
+  ui.rrect_a(x, y, w, h, radius, bg, alpha)
+  ui.rrect_outline(x, y, w, h, radius, border)
+
+public hud_text(x: int, y: int, text: String, col: int = 0xE6F1FF, scale: int = 1, bold: bool = false) -> void:
+  if bold:
+    ui.text_bold(x, y, text, col, scale)
+  else:
+    ui.text(x, y, text, col, scale)
+
+public hud_text_width(text: String, scale: int = 1) -> int:
+  return ui.text_width(text, scale)
+
+public hud_text_centered(cx: int, y: int, text: String, col: int = 0xE6F1FF, scale: int = 1, bold: bool = true) -> void:
+  tw = ui.text_width(text, scale)
+  hud_text(cx - tw ~/ 2, y, text, col, scale, bold)
+
+public hud_bar(c: gfx.Canvas, x: int, y: int, w: int, h: int, frac: double, fill_col: u32, bg_col: u32 = 0x152036 to u32, border_col: u32 = 0x355078 to u32) -> void:
+  gfx.fill_rect(c, x, y, w, h, bg_col, 220)
+  fw = ((w - 2) to double * m.f_clamp(frac, 0.0, 1.0)) to int
+  if fw > 0:
+    gfx.fill_rect(c, x + 1, y + 1, fw, h - 2, fill_col, 255)
+    gfx.fill_rect(c, x + 1, y + 1, fw, m.i_max(1, (h - 2) ~/ 3), 0xFFFFFF to u32, 65)
+  gfx.stroke_rect(c, x, y, w, h, border_col, 220)
+
+# Engine facade wrappers for optional subsystems (verified tree-shaken when unused!)
+public engine_find_grid_path(walkable: List<int>, cols: int, rows: int, sx: int, sy: int, gx: int, gy: int) -> List<nav.GridPos>:
+  return nav.astar_find_path(walkable, cols, rows, sx, sy, gx, gy)
+
+public engine_project_3d_edge(c: gfx.Canvas, yaw: double, a: p3d.Vec3, b: p3d.Vec3, fov: double, col: u32) -> void:
+  mat = p3d.mat4_rotate_y(yaw)
+  p3d.project_wireframe_edge(c, mat, a, b, fov, col)
+
+public engine_synth_boom(duration_s: double = 0.45) -> List<i16>:
+  return synth.synth_explosion_pcm(duration_s)

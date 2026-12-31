@@ -54,6 +54,10 @@ extern "C" header "quds_ui_platform.h":
   qui_code_text_bold(x: int, y: int, text: String, rgb: int, scale: int) -> void
   qui_code_text_width(text: String, scale: int) -> int
 
+  qui_framebuffer() -> Ptr<u32>
+  qui_key_down(code: int) -> bool
+  qui_time_us() -> int
+
 # =========================================================================
 # Key Code Constants
 # =========================================================================
@@ -158,6 +162,22 @@ public height() -> int:
   var v = 0
   unsafe:
     v = qui_height()
+  return v
+
+public framebuffer() -> Ptr<u32>:
+  unsafe:
+    return qui_framebuffer()
+
+public key_down(code: int) -> bool:
+  var v = false
+  unsafe:
+    v = qui_key_down(code)
+  return v
+
+public time_us() -> int:
+  var v = 0
+  unsafe:
+    v = qui_time_us()
   return v
 
 public mouse_x() -> int:

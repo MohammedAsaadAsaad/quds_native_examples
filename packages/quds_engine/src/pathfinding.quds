@@ -1,0 +1,106 @@
+# Quds Engine — Grid A* Pathfinding & Flow-Field Subsystem
+# Real reusable subsystem; automatically eliminated by Quds whole-program tree shaking if unused!
+
+use math2d as m
+
+public value class GridPos:
+  gx: int
+  gy: int
+
+public @noalloc manhattan_dist(ax: int, ay: int, bx: int, by: int) -> int:
+  dx = if bx >= ax: bx - ax else: ax - bx
+  dy = if by >= ay: by - ay else: ay - by
+  return dx + dy
+
+public astar_find_path(walkable: List<int>, cols: int, rows: int, sx: int, sy: int, gx: int, gy: int) -> List<GridPos>:
+  total = cols * rows
+  var g_score: List<int> = []
+  var f_score: List<int> = []
+  var came_from: List<int> = []
+  var state: List<int> = []
+  g_score.resize(total, 1000000000)
+  f_score.resize(total, 1000000000)
+  came_from.resize(total, -1)
+  state.resize(total, 0)
+
+  start_idx = sy * cols + sx
+  goal_idx = gy * cols + gx
+  if start_idx < 0 or start_idx >= total or goal_idx < 0 or goal_idx >= total:
+    return []
+
+  g_score[start_idx] = 0
+  f_score[start_idx] = manhattan_dist(sx, sy, gx, gy)
+  state[start_idx] = 1
+
+  var open_list: List<int> = [start_idx]
+  var dirs_x: [int; 4] = [1, -1, 0, 0]
+  var dirs_y: [int; 4] = [0, 0, 1, -1]
+
+  while not open_list.isEmpty:
+    var best_pos = 0
+    var best_f = f_score[open_list[0]]
+    var i = 1
+    while i < open_list.length:
+      cf = f_score[open_list[i]]
+      if cf < best_f:
+        best_f = cf
+        best_pos = i
+      i += 1
+    cur = open_list.removeAt(best_pos)
+    if cur == goal_idx:
+      var path: List<GridPos> = []
+      var node = cur
+      while node >= 0:
+        path.add(GridPos(gx: node % cols, gy: node ~/ cols))
+        node = came_from[node]
+      path.reverse()
+      return path
+    state[cur] = 2
+    cx = cur % cols
+    cy = cur ~/ cols
+    var d = 0
+    while d < 4:
+      nx = cx + dirs_x[d]
+      ny = cy + dirs_y[d]
+      if nx >= 0 and nx < cols and ny >= 0 and ny < rows:
+        nidx = ny * cols + nx
+        if walkable[nidx] != 0 and state[nidx] != 2:
+          tentative = g_score[cur] + 1
+          if tentative < g_score[nidx]:
+            came_from[nidx] = cur
+            g_score[nidx] = tentative
+            f_score[nidx] = tentative + manhattan_dist(nx, ny, gx, gy)
+            if state[nidx] != 1:
+              state[nidx] = 1
+              open_list.add(nidx)
+      d += 1
+  return []
+
+public compute_dijkstra_field(walkable: List<int>, cols: int, rows: int, gx: int, gy: int) -> List<int>:
+  total = cols * rows
+  var dist: List<int> = []
+  dist.resize(total, 999999)
+  goal = gy * cols + gx
+  if goal < 0 or goal >= total:
+    return dist
+  dist[goal] = 0
+  var q: List<int> = [goal]
+  var head = 0
+  var dx4: [int; 4] = [1, -1, 0, 0]
+  var dy4: [int; 4] = [0, 0, 1, -1]
+  while head < q.length:
+    cur = q[head]
+    head += 1
+    cx = cur % cols
+    cy = cur ~/ cols
+    var d = 0
+    while d < 4:
+      nx = cx + dx4[d]
+      ny = cy + dy4[d]
+      if nx >= 0 and nx < cols and ny >= 0 and ny < rows:
+        nidx = ny * cols + nx
+        if walkable[nidx] != 0 and dist[nidx] > dist[cur] + 1:
+          dist[nidx] = dist[cur] + 1
+          q.add(nidx)
+      d += 1
+  return dist

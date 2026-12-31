@@ -1,0 +1,35 @@
+# Quds Engine — Procedural PCM Audio Synthesizer Subsystem
+# Real reusable subsystem; automatically eliminated by Quds whole-program tree shaking if unused!
+
+use math2d as m
+
+public synth_sine_pcm(freq_hz: double, duration_s: double, sample_rate: int = 44100, gain: double = 0.5) -> List<i16>:
+  count = ((duration_s * (sample_rate to double)) to int)
+  var buf: List<i16> = []
+  buf.reserve(count)
+  var i = 0
+  while i < count:
+    t = (i to double) / (sample_rate to double)
+    env = 1.0 - (i to double) / (count to double)
+    s = m.f_sin(m.TAU * freq_hz * t) * gain * env
+    sample = (m.f_clamp(s, -1.0, 1.0) * 32767.0) to i16
+    buf.add(sample)
+    i += 1
+  return buf
+
+public synth_explosion_pcm(duration_s: double = 0.45, sample_rate: int = 44100) -> List<i16>:
+  count = ((duration_s * (sample_rate to double)) to int)
+  var buf: List<i16> = []
+  buf.reserve(count)
+  var rng = m.rng_new(0xA0D105123456789B to u64)
+  var lp = 0.0
+  var i = 0
+  while i < count:
+    rng = m.rng_next(rng)
+    noise = m.rng_range(rng, -1.0, 1.0)
+    lp = lp * 0.85 + noise * 0.15
+    env = 1.0 - (i to double) / (count to double)
+    s = lp * env * env
+    buf.add((m.f_clamp(s, -1.0, 1.0) * 32767.0) to i16)
+    i += 1
+  return buf

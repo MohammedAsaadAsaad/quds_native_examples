@@ -81,6 +81,7 @@ typedef struct QuiState {
 
     bool    mod_ctrl;
     bool    mod_shift;
+    bool    keys_down[1024];
 
     char   *clip_buf;
     size_t  clip_len;
@@ -511,6 +512,15 @@ static LRESULT CALLBACK qui_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             bool shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
             g_qui.mod_ctrl = ctrl;
             g_qui.mod_shift = shift;
+            if (wp >= 'A' && wp <= 'Z') g_qui.keys_down[(int)(wp - 'A' + 'a')] = true;
+            else if (wp >= '0' && wp <= '9') g_qui.keys_down[(int)wp] = true;
+            else if (wp == VK_SPACE) g_qui.keys_down[32] = true;
+            else if (wp == VK_ESCAPE) g_qui.keys_down[27] = true;
+            else if (wp == VK_RETURN) g_qui.keys_down[13] = true;
+            else if (wp == VK_UP) g_qui.keys_down[1001] = true;
+            else if (wp == VK_DOWN) g_qui.keys_down[1002] = true;
+            else if (wp == VK_LEFT) g_qui.keys_down[1005] = true;
+            else if (wp == VK_RIGHT) g_qui.keys_down[1006] = true;
             if (ctrl && wp >= 'A' && wp <= 'Z') {
                 qui_push_key(2000 + (int64_t)(wp - 'A' + 'a'));
                 return 0;
@@ -530,6 +540,18 @@ static LRESULT CALLBACK qui_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             else if (wp == VK_F2) qui_push_key(1010);
             else if (wp == VK_F5) qui_push_key(1011);
             else if (wp == VK_DELETE) qui_push_key(1012);
+            return 0;
+        }
+        case WM_KEYUP: {
+            if (wp >= 'A' && wp <= 'Z') g_qui.keys_down[(int)(wp - 'A' + 'a')] = false;
+            else if (wp >= '0' && wp <= '9') g_qui.keys_down[(int)wp] = false;
+            else if (wp == VK_SPACE) g_qui.keys_down[32] = false;
+            else if (wp == VK_ESCAPE) g_qui.keys_down[27] = false;
+            else if (wp == VK_RETURN) g_qui.keys_down[13] = false;
+            else if (wp == VK_UP) g_qui.keys_down[1001] = false;
+            else if (wp == VK_DOWN) g_qui.keys_down[1002] = false;
+            else if (wp == VK_LEFT) g_qui.keys_down[1005] = false;
+            else if (wp == VK_RIGHT) g_qui.keys_down[1006] = false;
             return 0;
         }
         case WM_CHAR:
@@ -1122,7 +1144,7 @@ static bool backend_open(const char *title) {
     XSetWMProtocols(g_qui.dpy, g_qui.win, &g_qui.wm_delete, 1);
     XSelectInput(
         g_qui.dpy, g_qui.win,
-        ExposureMask | KeyPressMask | ButtonPressMask | ButtonReleaseMask |
+        ExposureMask | KeyPressMask | KeyReleaseMask | ButtonPressMask | ButtonReleaseMask |
         PointerMotionMask | StructureNotifyMask
     );
 
@@ -1228,6 +1250,16 @@ static void backend_poll(void) {
                 char buf[16];
                 KeySym ks = NoSymbol;
                 int n = XLookupString(&ev.xkey, buf, (int)sizeof(buf) - 1, &ks, NULL);
+                if (ks >= 'A' && ks <= 'Z') g_qui.keys_down[(int)(ks - 'A' + 'a')] = true;
+                else if (ks >= 'a' && ks <= 'z') g_qui.keys_down[(int)ks] = true;
+                else if (ks >= '0' && ks <= '9') g_qui.keys_down[(int)ks] = true;
+                else if (ks == XK_space) g_qui.keys_down[32] = true;
+                else if (ks == XK_Escape) g_qui.keys_down[27] = true;
+                else if (ks == XK_Return || ks == XK_KP_Enter) g_qui.keys_down[13] = true;
+                else if (ks == XK_Up) g_qui.keys_down[1001] = true;
+                else if (ks == XK_Down) g_qui.keys_down[1002] = true;
+                else if (ks == XK_Left) g_qui.keys_down[1005] = true;
+                else if (ks == XK_Right) g_qui.keys_down[1006] = true;
                 bool ctrl = (ev.xkey.state & ControlMask) != 0;
                 bool shift = (ev.xkey.state & ShiftMask) != 0;
                 g_qui.mod_ctrl = ctrl;
@@ -1261,6 +1293,22 @@ static void backend_poll(void) {
                         if (ucp >= 32) qui_push_utf8_cp(ucp);
                     }
                 }
+                break;
+            }
+            case KeyRelease: {
+                char buf[16];
+                KeySym ks = NoSymbol;
+                XLookupString(&ev.xkey, buf, (int)sizeof(buf) - 1, &ks, NULL);
+                if (ks >= 'A' && ks <= 'Z') g_qui.keys_down[(int)(ks - 'A' + 'a')] = false;
+                else if (ks >= 'a' && ks <= 'z') g_qui.keys_down[(int)ks] = false;
+                else if (ks >= '0' && ks <= '9') g_qui.keys_down[(int)ks] = false;
+                else if (ks == XK_space) g_qui.keys_down[32] = false;
+                else if (ks == XK_Escape) g_qui.keys_down[27] = false;
+                else if (ks == XK_Return || ks == XK_KP_Enter) g_qui.keys_down[13] = false;
+                else if (ks == XK_Up) g_qui.keys_down[1001] = false;
+                else if (ks == XK_Down) g_qui.keys_down[1002] = false;
+                else if (ks == XK_Left) g_qui.keys_down[1005] = false;
+                else if (ks == XK_Right) g_qui.keys_down[1006] = false;
                 break;
             }
             default:
@@ -1687,4 +1735,28 @@ void qui_text(int64_t x, int64_t y, QudsString text, int64_t rgb, int64_t scale)
 void qui_text_bold(int64_t x, int64_t y, QudsString text, int64_t rgb, int64_t scale) {
     draw_text_impl(x, y, text, rgb, scale, true);
 }
+
+uint32_t *qui_framebuffer(void) {
+    return g_qui.pixels;
+}
+
+bool qui_key_down(int64_t code) {
+    if (code < 0 || code >= 1024) return false;
+    return g_qui.keys_down[(int)code];
+}
+
+int64_t qui_time_us(void) {
+#if defined(_WIN32)
+    static LARGE_INTEGER freq = {0};
+    if (freq.QuadPart == 0) QueryPerformanceFrequency(&freq);
+    LARGE_INTEGER now;
+    QueryPerformanceCounter(&now);
+    return (int64_t)((now.QuadPart * 1000000LL) / (freq.QuadPart ? freq.QuadPart : 1));
+#else
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (int64_t)ts.tv_sec * 1000000LL + (int64_t)(ts.tv_nsec / 1000L);
+#endif
+}
+
 

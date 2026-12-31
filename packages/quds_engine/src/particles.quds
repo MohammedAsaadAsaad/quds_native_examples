@@ -1,0 +1,134 @@
+# Quds Engine — Zero-Churn Particle System (Sparks, Additive Glow & Shockwave Rings)
+
+use math2d as m
+use renderer as gfx
+use camera as cam_mod
+
+public const PK_SPARK: int = 0
+public const PK_GLOW:  int = 1
+public const PK_RING:  int = 2
+
+public value class Particle:
+  alive: bool
+  kind: int
+  x: double
+  y: double
+  vx: double
+  vy: double
+  life: double
+  max_life: double
+  size: double
+  color: u32
+
+public class ParticlePool:
+  var items: List<Particle>
+  var max_count: int
+  var active_count: int
+  var cursor: int
+
+  public emit(x: double, y: double, vx: double, vy: double, life: double, size: double, color: u32, kind: int = 0) -> void:
+    if items.length < max_count:
+      items.add(Particle(
+        alive: true, kind: kind,
+        x: x, y: y, vx: vx, vy: vy,
+        life: life, max_life: life, size: size, color: color
+      ))
+      active_count += 1
+      return
+    var tries = 0
+    while tries < max_count:
+      idx = cursor % max_count
+      cursor += 1
+      if not items[idx].alive:
+        items[idx] = Particle(
+          alive: true, kind: kind,
+          x: x, y: y, vx: vx, vy: vy,
+          life: life, max_life: life, size: size, color: color
+        )
+        active_count += 1
+        return
+      tries += 1
+    # Ring-overwrite oldest slot when full (zero allocation!)
+    idx = cursor % max_count
+    cursor += 1
+    items[idx] = Particle(
+      alive: true, kind: kind,
+      x: x, y: y, vx: vx, vy: vy,
+      life: life, max_life: life, size: size, color: color
+    )
+
+  public burst(x: double, y: double, count: int, speed_min: double, speed_max: double, col_a: u32, col_b: u32, rng: m.Rng) -> m.Rng:
+    var r = rng
+    var i = 0
+    while i < count:
+      r = m.rng_next(r)
+      ang = m.rng_range(r, 0.0, m.TAU)
+      r = m.rng_next(r)
+      spd = m.rng_range(r, speed_min, speed_max)
+      r = m.rng_next(r)
+      life = m.rng_range(r, 0.22, 0.65)
+      r = m.rng_next(r)
+      sz = m.rng_range(r, 2.0, 5.5)
+      r = m.rng_next(r)
+      t256 = (m.rng_unit(r) * 256.0) to int
+      col = m.color_lerp(col_a, col_b, t256)
+      kind = if (i % 3) == 0: PK_GLOW else: PK_SPARK
+      emit(x, y, m.f_cos(ang) * spd, m.f_sin(ang) * spd, life, sz, col, kind)
+      i += 1
+    return r
+
+  public shockwave(x: double, y: double, radius: double, col: u32, life: double = 0.38) -> void:
+    emit(x, y, 0.0, 0.0, life, radius, col, PK_RING)
+
+  public update(dt: double) -> void:
+    var alive_n = 0
+    var i = 0
+    n = items.length
+    while i < n:
+      p = items[i]
+      if p.alive:
+        nl = p.life - dt
+        if nl <= 0.0:
+          items[i] = Particle(
+            alive: false, kind: p.kind,
+            x: p.x, y: p.y, vx: 0.0, vy: 0.0,
+            life: 0.0, max_life: p.max_life, size: p.size, color: p.color
+          )
+        else:
+          drag = if p.kind == PK_RING: 1.0 else: m.f_max(0.0, 1.0 - dt * 2.6)
+          items[i] = Particle(
+            alive: true, kind: p.kind,
+            x: p.x + p.vx * dt, y: p.y + p.vy * dt,
+            vx: p.vx * drag, vy: p.vy * drag,
+            life: nl, max_life: p.max_life, size: p.size, color: p.color
+          )
+          alive_n += 1
+      i += 1
+    active_count = alive_n
+
+  public render(c: gfx.Canvas, cam: cam_mod.Camera2D) -> void:
+    var i = 0
+    n = items.length
+    while i < n:
+      p = items[i]
+      if p.alive:
+        sx = cam_mod.camera_screen_x(cam, p.x)
+        sy = cam_mod.camera_screen_y(cam, p.y)
+        frac = m.f_clamp(p.life / m.f_max(0.001, p.max_life), 0.0, 1.0)
+        if p.kind == PK_RING:
+          rad = (p.size * (1.0 - frac * 0.82)) to int
+          inten = (frac * 210.0) to int
+          gfx.draw_ring(c, sx, sy, rad, 2, p.color, inten, true)
+        else:
+          if p.kind == PK_GLOW:
+            rad = m.i_max(2, (p.size * (0.6 + frac * 1.4)) to int)
+            gfx.fill_glow(c, sx, sy, rad + 3, p.color, (frac * 170.0) to int)
+          else:
+            sz = m.i_max(1, (p.size * frac) to int)
+            gfx.fill_rect(c, sx - sz ~/ 2, sy - sz ~/ 2, sz, sz, p.color, (frac * 240.0) to int)
+      i += 1
+
+public particle_pool_new(capacity: int = 512) -> ParticlePool:
+  var ls: List<Particle> = []
+  ls.reserve(capacity)
+  return ParticlePool(items: ls, max_count: capacity, active_count: 0, cursor: 0)

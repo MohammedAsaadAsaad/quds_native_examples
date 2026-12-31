@@ -1,0 +1,171 @@
+# Quds Engine — 2D Math, Color, and Deterministic Fast PRNG (@noalloc)
+
+extern "C" header "<math.h>":
+  sin(x: double) -> double
+  cos(x: double) -> double
+  atan2(y: double, x: double) -> double
+  sqrt(x: double) -> double
+  fabs(x: double) -> double
+  floor(x: double) -> double
+
+public const PI: double = 3.14159265358979323846
+public const TAU: double = 6.28318530717958647692
+
+public value class Vec2:
+  x: double
+  y: double
+
+public value class Rect:
+  x: double
+  y: double
+  w: double
+  h: double
+
+public value class Rng:
+  state: u64
+
+public @noalloc vec2(x: double = 0.0, y: double = 0.0) -> Vec2:
+  return Vec2(x: x, y: y)
+
+public @noalloc vec2_add(a: Vec2, b: Vec2) -> Vec2:
+  return Vec2(x: a.x + b.x, y: a.y + b.y)
+
+public @noalloc vec2_sub(a: Vec2, b: Vec2) -> Vec2:
+  return Vec2(x: a.x - b.x, y: a.y - b.y)
+
+public @noalloc vec2_scale(v: Vec2, s: double) -> Vec2:
+  return Vec2(x: v.x * s, y: v.y * s)
+
+public @noalloc vec2_dot(a: Vec2, b: Vec2) -> double:
+  return a.x * b.x + a.y * b.y
+
+public @noalloc vec2_len_sq(v: Vec2) -> double:
+  return v.x * v.x + v.y * v.y
+
+public @noalloc f_sqrt(x: double) -> double:
+  if x <= 0.0:
+    return 0.0
+  var r = 0.0
+  unsafe:
+    r = sqrt(x)
+  return r
+
+public @noalloc f_sin(x: double) -> double:
+  var r = 0.0
+  unsafe:
+    r = sin(x)
+  return r
+
+public @noalloc f_cos(x: double) -> double:
+  var r = 0.0
+  unsafe:
+    r = cos(x)
+  return r
+
+public @noalloc f_atan2(y: double, x: double) -> double:
+  var r = 0.0
+  unsafe:
+    r = atan2(y, x)
+  return r
+
+public @noalloc f_abs(x: double) -> double:
+  return if x < 0.0: 0.0 - x else: x
+
+public @noalloc f_min(a: double, b: double) -> double:
+  return if a < b: a else: b
+
+public @noalloc f_max(a: double, b: double) -> double:
+  return if a > b: a else: b
+
+public @noalloc f_clamp(x: double, lo: double, hi: double) -> double:
+  if x < lo:
+    return lo
+  if x > hi:
+    return hi
+  return x
+
+public @noalloc i_clamp(x: int, lo: int, hi: int) -> int:
+  if x < lo:
+    return lo
+  if x > hi:
+    return hi
+  return x
+
+public @noalloc i_min(a: int, b: int) -> int:
+  return if a < b: a else: b
+
+public @noalloc i_max(a: int, b: int) -> int:
+  return if a > b: a else: b
+
+public @noalloc f_lerp(a: double, b: double, t: double) -> double:
+  return a + (b - a) * t
+
+public @noalloc vec2_len(v: Vec2) -> double:
+  return f_sqrt(v.x * v.x + v.y * v.y)
+
+public @noalloc vec2_norm(v: Vec2) -> Vec2:
+  l = vec2_len(v)
+  if l < 0.00001:
+    return Vec2(x: 0.0, y: 0.0)
+  return Vec2(x: v.x / l, y: v.y / l)
+
+public @noalloc vec2_dist(a: Vec2, b: Vec2) -> double:
+  return vec2_len(Vec2(x: b.x - a.x, y: b.y - a.y))
+
+public @noalloc vec2_rotate(v: Vec2, angle: double) -> Vec2:
+  c = f_cos(angle)
+  s = f_sin(angle)
+  return Vec2(x: v.x * c - v.y * s, y: v.x * s + v.y * c)
+
+public @noalloc rgb(r: int, g: int, b: int) -> u32:
+  cr = i_clamp(r, 0, 255)
+  cg = i_clamp(g, 0, 255)
+  cb = i_clamp(b, 0, 255)
+  return ((cr << 16) | (cg << 8) | cb) to u32
+
+public @noalloc color_lerp(c0: u32, c1: u32, t256: int) -> u32:
+  t = i_clamp(t256, 0, 256)
+  inv = 256 - t
+  r0 = ((c0 >> 16) & 255 to u32) to int
+  g0 = ((c0 >> 8) & 255 to u32) to int
+  b0 = (c0 & 255 to u32) to int
+  r1 = ((c1 >> 16) & 255 to u32) to int
+  g1 = ((c1 >> 8) & 255 to u32) to int
+  b1 = (c1 & 255 to u32) to int
+  rr = (r0 * inv + r1 * t) >> 8
+  gg = (g0 * inv + g1 * t) >> 8
+  bb = (b0 * inv + b1 * t) >> 8
+  return ((rr << 16) | (gg << 8) | bb) to u32
+
+public @noalloc rng_new(seed: u64 = 0x9E3779B97F4A7C15 to u64) -> Rng:
+  s = if seed == (0 to u64): 0x123456789ABCDEF1 to u64 else: seed
+  return Rng(state: s)
+
+public @noalloc rng_next(rng: Rng) -> Rng:
+  var x = rng.state
+  x = x ^ (x >> (12 to u64))
+  x = x ^ (x << (25 to u64))
+  x = x ^ (x >> (27 to u64))
+  return Rng(state: x)
+
+public @noalloc rng_u32(rng: Rng) -> u32:
+  v = (rng.state * (0x2545F4914F6CDD1D to u64)) >> (32 to u64)
+  return v to u32
+
+public @noalloc rng_unit(rng: Rng) -> double:
+  v = (rng_u32(rng) & (0x00FFFFFF to u32)) to int
+  return (v to double) / 16777216.0
+
+public @noalloc rng_range(rng: Rng, lo: double, hi: double) -> double:
+  return lo + (hi - lo) * rng_unit(rng)
+
+# Extra utility math helper (can be tree-shaken if unused)
+public @noalloc unused_bezier_cubic(p0: Vec2, p1: Vec2, p2: Vec2, p3: Vec2, t: double) -> Vec2:
+  u = 1.0 - t
+  tt = t * t
+  uu = u * u
+  uuu = uu * u
+  ttt = tt * t
+  bx = uuu * p0.x + 3.0 * uu * t * p1.x + 3.0 * u * tt * p2.x + ttt * p3.x
+  by = uuu * p0.y + 3.0 * uu * t * p1.y + 3.0 * u * tt * p2.y + ttt * p3.y
+  return Vec2(x: bx, y: by)

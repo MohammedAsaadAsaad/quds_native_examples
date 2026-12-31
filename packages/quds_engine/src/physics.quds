@@ -1,0 +1,58 @@
+# Quds Engine — 2D Physics & Collision Primitives (@noalloc)
+
+use math2d as m
+
+public value class HitInfo:
+  hit: bool
+  nx: double
+  ny: double
+  penetration: double
+
+public @noalloc circle_overlap(ax: double, ay: double, ar: double, bx: double, by: double, br: double) -> bool:
+  dx = bx - ax
+  dy = by - ay
+  rr = ar + br
+  return (dx * dx + dy * dy) <= (rr * rr)
+
+public @noalloc circle_collide(ax: double, ay: double, ar: double, bx: double, by: double, br: double) -> HitInfo:
+  dx = bx - ax
+  dy = by - ay
+  d2 = dx * dx + dy * dy
+  rr = ar + br
+  if d2 >= rr * rr:
+    return HitInfo(hit: false, nx: 0.0, ny: 0.0, penetration: 0.0)
+  d = m.f_sqrt(d2)
+  if d < 0.0001:
+    return HitInfo(hit: true, nx: 1.0, ny: 0.0, penetration: rr)
+  return HitInfo(hit: true, nx: dx / d, ny: dy / d, penetration: rr - d)
+
+public @noalloc rect_overlap(a: m.Rect, b: m.Rect) -> bool:
+  return a.x < b.x + b.w and a.x + a.w > b.x and a.y < b.y + b.h and a.y + a.h > b.y
+
+public @noalloc circle_vs_rect(cx: double, cy: double, r: double, box: m.Rect) -> HitInfo:
+  closest_x = m.f_clamp(cx, box.x, box.x + box.w)
+  closest_y = m.f_clamp(cy, box.y, box.y + box.h)
+  dx = cx - closest_x
+  dy = cy - closest_y
+  d2 = dx * dx + dy * dy
+  if d2 >= r * r:
+    return HitInfo(hit: false, nx: 0.0, ny: 0.0, penetration: 0.0)
+  d = m.f_sqrt(d2)
+  if d < 0.0001:
+    return HitInfo(hit: true, nx: 0.0, ny: -1.0, penetration: r)
+  return HitInfo(hit: true, nx: dx / d, ny: dy / d, penetration: r - d)
+
+public @noalloc segment_hits_circle(x0: double, y0: double, x1: double, y1: double, cx: double, cy: double, r: double) -> bool:
+  vx = x1 - x0
+  vy = y1 - y0
+  wx = cx - x0
+  wy = cy - y0
+  len2 = vx * vx + vy * vy
+  if len2 < 0.00001:
+    return (wx * wx + wy * wy) <= r * r
+  t = m.f_clamp((wx * vx + wy * vy) / len2, 0.0, 1.0)
+  px = x0 + vx * t
+  py = y0 + vy * t
+  dx = cx - px
+  dy = cy - py
+  return (dx * dx + dy * dy) <= r * r

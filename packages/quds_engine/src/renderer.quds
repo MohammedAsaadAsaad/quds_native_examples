@@ -1,0 +1,320 @@
+# Quds Engine — 100% Pure-Quds @noalloc 2D Software Renderer
+# Renders directly into the host ARGB32 framebuffer (Ptr<u32>) with zero heap allocations per frame.
+
+use math2d as m
+
+public value class Canvas:
+  pixels: Ptr<u32>
+  width: int
+  height: int
+
+public @noalloc canvas_new(pixels: Ptr<u32>, width: int, height: int) -> Canvas:
+  return Canvas(pixels: pixels, width: width, height: height)
+
+public @noalloc blend_rgb(dst: u32, src: u32, alpha: int) -> u32:
+  if alpha >= 255:
+    return src
+  if alpha <= 0:
+    return dst
+  inv = 255 - alpha
+  dr = ((dst >> 16) & 255 to u32) to int
+  dg = ((dst >> 8) & 255 to u32) to int
+  db = (dst & 255 to u32) to int
+  sr = ((src >> 16) & 255 to u32) to int
+  sg = ((src >> 8) & 255 to u32) to int
+  sb = (src & 255 to u32) to int
+  rr = (sr * alpha + dr * inv) >> 8
+  gg = (sg * alpha + dg * inv) >> 8
+  bb = (sb * alpha + db * inv) >> 8
+  return ((rr << 16) | (gg << 8) | bb) to u32
+
+public @noalloc add_rgb(dst: u32, src: u32, intensity: int) -> u32:
+  if intensity <= 0:
+    return dst
+  dr = ((dst >> 16) & 255 to u32) to int
+  dg = ((dst >> 8) & 255 to u32) to int
+  db = (dst & 255 to u32) to int
+  sr = (((src >> 16) & 255 to u32) to int * intensity) >> 8
+  sg = (((src >> 8) & 255 to u32) to int * intensity) >> 8
+  sb = ((src & 255 to u32) to int * intensity) >> 8
+  rr = m.i_min(255, dr + sr)
+  gg = m.i_min(255, dg + sg)
+  bb = m.i_min(255, db + sb)
+  return ((rr << 16) | (gg << 8) | bb) to u32
+
+public @noalloc put_px(c: Canvas, x: int, y: int, col: u32) -> void:
+  if x < 0 or y < 0 or x >= c.width or y >= c.height:
+    return
+  idx = y * c.width + x
+  unsafe:
+    c.pixels.offset(idx).write(col)
+
+public @noalloc blend_px(c: Canvas, x: int, y: int, col: u32, alpha: int) -> void:
+  if x < 0 or y < 0 or x >= c.width or y >= c.height or alpha <= 0:
+    return
+  idx = y * c.width + x
+  unsafe:
+    p = c.pixels.offset(idx)
+    if alpha >= 255:
+      p.write(col)
+    else:
+      p.write(blend_rgb(p.read(), col, alpha))
+
+public @noalloc add_px(c: Canvas, x: int, y: int, col: u32, intensity: int) -> void:
+  if x < 0 or y < 0 or x >= c.width or y >= c.height or intensity <= 0:
+    return
+  idx = y * c.width + x
+  unsafe:
+    p = c.pixels.offset(idx)
+    p.write(add_rgb(p.read(), col, intensity))
+
+public @noalloc clear(c: Canvas, col: u32) -> void:
+  total = c.width * c.height
+  var i = 0
+  unsafe:
+    while i < total:
+      c.pixels.offset(i).write(col)
+      i += 1
+
+public @noalloc clear_gradient(c: Canvas, top_col: u32, bot_col: u32) -> void:
+  if c.height <= 0 or c.width <= 0:
+    return
+  var y = 0
+  while y < c.height:
+    t = (y * 256) ~/ c.height
+    row_col = m.color_lerp(top_col, bot_col, t)
+    row_base = y * c.width
+    var x = 0
+    unsafe:
+      while x < c.width:
+        c.pixels.offset(row_base + x).write(row_col)
+        x += 1
+    y += 1
+
+public @noalloc fill_rect(c: Canvas, x: int, y: int, w: int, h: int, col: u32, alpha: int = 255) -> void:
+  if w <= 0 or h <= 0 or alpha <= 0:
+    return
+  x0 = m.i_max(0, x)
+  y0 = m.i_max(0, y)
+  x1 = m.i_min(c.width, x + w)
+  y1 = m.i_min(c.height, y + h)
+  if x0 >= x1 or y0 >= y1:
+    return
+  var yy = y0
+  if alpha >= 255:
+    unsafe:
+      while yy < y1:
+        base = yy * c.width
+        var xx = x0
+        while xx < x1:
+          c.pixels.offset(base + xx).write(col)
+          xx += 1
+        yy += 1
+  else:
+    unsafe:
+      while yy < y1:
+        base = yy * c.width
+        var xx = x0
+        while xx < x1:
+          p = c.pixels.offset(base + xx)
+          p.write(blend_rgb(p.read(), col, alpha))
+          xx += 1
+        yy += 1
+
+public @noalloc stroke_rect(c: Canvas, x: int, y: int, w: int, h: int, col: u32, alpha: int = 255) -> void:
+  fill_rect(c, x, y, w, 1, col, alpha)
+  fill_rect(c, x, y + h - 1, w, 1, col, alpha)
+  fill_rect(c, x, y, 1, h, col, alpha)
+  fill_rect(c, x + w - 1, y, 1, h, col, alpha)
+
+public @noalloc fill_circle(c: Canvas, cx: int, cy: int, r: int, col: u32, alpha: int = 255) -> void:
+  if r <= 0 or alpha <= 0:
+    return
+  x0 = m.i_max(0, cx - r)
+  x1 = m.i_min(c.width - 1, cx + r)
+  y0 = m.i_max(0, cy - r)
+  y1 = m.i_min(c.height - 1, cy + r)
+  r2 = r * r
+  var yy = y0
+  while yy <= y1:
+    dy = yy - cy
+    dy2 = dy * dy
+    base = yy * c.width
+    var xx = x0
+    unsafe:
+      while xx <= x1:
+        dx = xx - cx
+        if dx * dx + dy2 <= r2:
+          p = c.pixels.offset(base + xx)
+          if alpha >= 255:
+            p.write(col)
+          else:
+            p.write(blend_rgb(p.read(), col, alpha))
+        xx += 1
+    yy += 1
+
+# Smooth additive radial light / bloom falloff (pure Quds @noalloc)
+public @noalloc fill_glow(c: Canvas, cx: int, cy: int, r: int, col: u32, peak_intensity: int = 180) -> void:
+  if r <= 1 or peak_intensity <= 0:
+    return
+  x0 = m.i_max(0, cx - r)
+  x1 = m.i_min(c.width - 1, cx + r)
+  y0 = m.i_max(0, cy - r)
+  y1 = m.i_min(c.height - 1, cy + r)
+  if x0 > x1 or y0 > y1:
+    return
+  r2 = r * r
+  var yy = y0
+  while yy <= y1:
+    dy = yy - cy
+    dy2 = dy * dy
+    base = yy * c.width
+    var xx = x0
+    unsafe:
+      while xx <= x1:
+        dx = xx - cx
+        d2 = dx * dx + dy2
+        if d2 < r2:
+          # Quadratic smooth falloff: ((r2 - d2) / r2)^2
+          rem = ((r2 - d2) * 256) ~/ r2
+          falloff = (rem * rem) >> 8
+          inten = (falloff * peak_intensity) >> 8
+          if inten > 0:
+            p = c.pixels.offset(base + xx)
+            p.write(add_rgb(p.read(), col, inten))
+        xx += 1
+    yy += 1
+
+public @noalloc draw_ring(c: Canvas, cx: int, cy: int, r: int, thickness: int, col: u32, alpha: int = 220, additive: bool = true) -> void:
+  if r <= 0 or thickness <= 0 or alpha <= 0:
+    return
+  r_out = r + thickness
+  r_in = m.i_max(0, r - thickness)
+  r_out2 = r_out * r_out
+  r_in2 = r_in * r_in
+  x0 = m.i_max(0, cx - r_out)
+  x1 = m.i_min(c.width - 1, cx + r_out)
+  y0 = m.i_max(0, cy - r_out)
+  y1 = m.i_min(c.height - 1, cy + r_out)
+  var yy = y0
+  while yy <= y1:
+    dy = yy - cy
+    dy2 = dy * dy
+    base = yy * c.width
+    var xx = x0
+    unsafe:
+      while xx <= x1:
+        dx = xx - cx
+        d2 = dx * dx + dy2
+        if d2 <= r_out2 and d2 >= r_in2:
+          p = c.pixels.offset(base + xx)
+          if additive:
+            p.write(add_rgb(p.read(), col, alpha))
+          else:
+            p.write(blend_rgb(p.read(), col, alpha))
+        xx += 1
+    yy += 1
+
+public @noalloc draw_line(c: Canvas, x0: int, y0: int, x1: int, y1: int, col: u32, alpha: int = 255, additive: bool = false) -> void:
+  var ix = x0
+  var iy = y0
+  dx = if x1 >= x0: x1 - x0 else: x0 - x1
+  dy = if y1 >= y0: y0 - y1 else: y1 - y0
+  sx = if x0 < x1: 1 else: -1
+  sy = if y0 < y1: 1 else: -1
+  var err = dx + dy
+  var guard = 0
+  while guard < 4096:
+    if additive:
+      add_px(c, ix, iy, col, alpha)
+    else:
+      blend_px(c, ix, iy, col, alpha)
+    if ix == x1 and iy == y1:
+      break
+    e2 = 2 * err
+    if e2 >= dy:
+      err += dy
+      ix += sx
+    if e2 <= dx:
+      err += dx
+      iy += sy
+    guard += 1
+
+# Glowing laser beam: wide additive halo + crisp hot white core
+public @noalloc draw_beam(c: Canvas, x0: int, y0: int, x1: int, y1: int, glow_col: u32, core_col: u32 = 0xFFFFFF to u32) -> void:
+  var oy = -2
+  while oy <= 2:
+    var ox = -2
+    while ox <= 2:
+      d2 = ox * ox + oy * oy
+      if d2 <= 4:
+        inten = if d2 == 0: 240 else: if d2 <= 1: 150 else: 75
+        draw_line(c, x0 + ox, y0 + oy, x1 + ox, y1 + oy, glow_col, inten, true)
+      ox += 1
+    oy += 1
+  draw_line(c, x0, y0, x1, y1, core_col, 255, false)
+
+# Edge-function filled triangle rasterizer (supports rotation & vector ships/crystals!)
+@noalloc edge_fn(ax: int, ay: int, bx: int, by: int, px: int, py: int) -> int:
+  return (px - ax) * (by - ay) - (py - ay) * (bx - ax)
+
+public @noalloc fill_triangle(c: Canvas, x0: int, y0: int, x1: int, y1: int, x2: int, y2: int, col: u32, alpha: int = 255) -> void:
+  if alpha <= 0:
+    return
+  area = edge_fn(x0, y0, x1, y1, x2, y2)
+  if area == 0:
+    return
+  var ax = x0
+  var ay = y0
+  var bx = x1
+  var by = y1
+  var cx = x2
+  var cy = y2
+  if area < 0:
+    bx = x2
+    by = y2
+    cx = x1
+    cy = y1
+  min_x = m.i_max(0, m.i_min(ax, m.i_min(bx, cx)))
+  max_x = m.i_min(c.width - 1, m.i_max(ax, m.i_max(bx, cx)))
+  min_y = m.i_max(0, m.i_min(ay, m.i_min(by, cy)))
+  max_y = m.i_min(c.height - 1, m.i_max(ay, m.i_max(by, cy)))
+  var py = min_y
+  while py <= max_y:
+    base = py * c.width
+    var px = min_x
+    unsafe:
+      while px <= max_x:
+        w0 = edge_fn(bx, by, cx, cy, px, py)
+        w1 = edge_fn(cx, cy, ax, ay, px, py)
+        w2 = edge_fn(ax, ay, bx, by, px, py)
+        if w0 >= 0 and w1 >= 0 and w2 >= 0:
+          p = c.pixels.offset(base + px)
+          if alpha >= 255:
+            p.write(col)
+          else:
+            p.write(blend_rgb(p.read(), col, alpha))
+        px += 1
+    py += 1
+
+public @noalloc draw_grid(c: Canvas, cam_x: double, cam_y: double, grid_step: int, col: u32, alpha: int = 40) -> void:
+  if grid_step <= 4:
+    return
+  ox = ((0 - (cam_x to int)) % grid_step + grid_step) % grid_step
+  oy = ((0 - (cam_y to int)) % grid_step + grid_step) % grid_step
+  var x = ox
+  while x < c.width:
+    fill_rect(c, x, 0, 1, c.height, col, alpha)
+    x += grid_step
+  var y = oy
+  while y < c.height:
+    fill_rect(c, 0, y, c.width, 1, col, alpha)
+    y += grid_step
+
+# Unused post-processing filter (verifies per-function tree shaking inside used modules!)
+public @noalloc unused_scanline_crt_filter(c: Canvas, strength: int) -> void:
+  var y = 0
+  while y < c.height:
+    if (y & 1) == 1:
+      fill_rect(c, 0, y, c.width, 1, 0x000000 to u32, strength)
+    y += 1
