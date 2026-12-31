@@ -1,0 +1,646 @@
+# QudsOS — 100% Pure Quds Freestanding x86_64 ATA PIO Driver + FAT32 Filesystem
+# Zero C files, zero header files, zero libc, zero heap (@noalloc)!
+# Supports persistent Read/Write/Create/List on Primary Master IDE/ATA disks (MBR or VBR FAT32).
+
+const ATA_DATA: u16       = 0x1F0 to u16
+const ATA_SECCNT: u16     = 0x1F2 to u16
+const ATA_LBA_LO: u16     = 0x1F3 to u16
+const ATA_LBA_MID: u16    = 0x1F4 to u16
+const ATA_LBA_HI: u16     = 0x1F5 to u16
+const ATA_DRIVE_HD: u16   = 0x1F6 to u16
+const ATA_STATUS: u16     = 0x1F7 to u16
+const ATA_CMD: u16        = 0x1F7 to u16
+const ATA_ALT_STATUS: u16 = 0x3F6 to u16
+
+const ATA_SR_BSY: u8      = 0x80 to u8
+const ATA_SR_ERR: u8      = 0x01 to u8
+const ATA_SR_DRQ: u8      = 0x08 to u8
+
+public value class Fat32DirInfo:
+  name: [u8; 16] = [0 to u8; 16]
+  size_bytes: int = 0
+
+static var g_ata_present: bool = false
+static var g_ata_sectors: u32 = 0 to u32
+static var g_ata_model: [u8; 44] = [0 to u8; 44]
+
+static var g_fat_mounted: bool = false
+static var g_part_lba: u32 = 0 to u32
+static var g_sec_per_clus: u32 = 1 to u32
+static var g_fat_lba: u32 = 0 to u32
+static var g_num_fats: u32 = 2 to u32
+static var g_fat_sz: u32 = 0 to u32
+static var g_data_lba: u32 = 0 to u32
+static var g_root_clus: u32 = 2 to u32
+static var g_total_clus: u32 = 0 to u32
+static var g_vol_label: [u8; 16] = [0 to u8; 16]
+
+static var g_sec_buf: [u8; 512] = [0 to u8; 512]
+static var g_dir_buf: [u8; 512] = [0 to u8; 512]
+static var g_fat_buf: [u8; 512] = [0 to u8; 512]
+
+# =========================================================================
+# x86_64 Port I/O via Quds Inline Assembly
+# =========================================================================
+
+@noalloc
+outb(port: u16, val: u8) -> void:
+  unsafe:
+    asm("outb %0, %1", in("a", val), in("Nd", port))
+
+@noalloc
+inb(port: u16) -> u8:
+  var ret: u8 = 0 to u8
+  unsafe:
+    asm("inb %1, %0", out("=a", ret), in("Nd", port))
+  return ret
+
+@noalloc
+outw(port: u16, val: u16) -> void:
+  unsafe:
+    asm("outw %0, %1", in("a", val), in("Nd", port))
+
+@noalloc
+inw(port: u16) -> u16:
+  var ret: u16 = 0 to u16
+  unsafe:
+    asm("inw %1, %0", out("=a", ret), in("Nd", port))
+  return ret
+
+@noalloc
+rd16_ptr(p: Ptr<u8>, off: int) -> u16:
+  unsafe:
+    b0 = p.offset(off).read() to u16
+    b1 = p.offset(off + 1).read() to u16
+    return b0 | (b1 << (8 to u16))
+
+@noalloc
+rd32_ptr(p: Ptr<u8>, off: int) -> u32:
+  unsafe:
+    b0 = p.offset(off).read() to u32
+    b1 = p.offset(off + 1).read() to u32
+    b2 = p.offset(off + 2).read() to u32
+    b3 = p.offset(off + 3).read() to u32
+    return b0 | (b1 << (8 to u32)) | (b2 << (16 to u32)) | (b3 << (24 to u32))
+
+@noalloc
+wr16_ptr(p: Ptr<u8>, off: int, v: u16) -> void:
+  unsafe:
+    p.offset(off).write((v & (0xFF to u16)) to u8)
+    p.offset(off + 1).write(((v >> (8 to u16)) & (0xFF to u16)) to u8)
+
+@noalloc
+wr32_ptr(p: Ptr<u8>, off: int, v: u32) -> void:
+  unsafe:
+    p.offset(off).write((v & (0xFF to u32)) to u8)
+    p.offset(off + 1).write(((v >> (8 to u32)) & (0xFF to u32)) to u8)
+    p.offset(off + 2).write(((v >> (16 to u32)) & (0xFF to u32)) to u8)
+    p.offset(off + 3).write(((v >> (24 to u32)) & (0xFF to u32)) to u8)
+
+# =========================================================================
+# ATA PIO 28-bit LBA Disk Driver
+# =========================================================================
+
+@noalloc
+ata_delay_400ns() -> void:
+  inb(ATA_ALT_STATUS)
+  inb(ATA_ALT_STATUS)
+  inb(ATA_ALT_STATUS)
+  inb(ATA_ALT_STATUS)
+
+@noalloc
+ata_wait_not_bsy() -> bool:
+  var i = 0
+  while i < 500000:
+    st = inb(ATA_STATUS)
+    if (st & ATA_SR_BSY) == (0 to u8):
+      return true
+    i = i + 1
+  return false
+
+@noalloc
+ata_wait_drq() -> bool:
+  var i = 0
+  while i < 500000:
+    st = inb(ATA_STATUS)
+    if (st & ATA_SR_ERR) != (0 to u8):
+      return false
+    if (st & ATA_SR_BSY) == (0 to u8) and (st & ATA_SR_DRQ) != (0 to u8):
+      return true
+    i = i + 1
+  return false
+
+@noalloc
+ata_identify_primary() -> bool:
+  outb(ATA_ALT_STATUS, 0x02 to u8)
+  outb(ATA_DRIVE_HD, 0xA0 to u8)
+  ata_delay_400ns()
+  outb(ATA_SECCNT, 0 to u8)
+  outb(ATA_LBA_LO, 0 to u8)
+  outb(ATA_LBA_MID, 0 to u8)
+  outb(ATA_LBA_HI, 0 to u8)
+  outb(ATA_CMD, 0xEC to u8)
+  ata_delay_400ns()
+
+  st = inb(ATA_STATUS)
+  if st == (0 to u8) or st == (0xFF to u8):
+    return false
+  if not ata_wait_not_bsy():
+    return false
+
+  # Reject ATAPI CD-ROM drives
+  if inb(ATA_LBA_MID) != (0 to u8) or inb(ATA_LBA_HI) != (0 to u8):
+    return false
+  if not ata_wait_drq():
+    return false
+
+  var id: [u16; 256] = [0 to u16; 256]
+  for i in 0..<256:
+    id[i] = inw(ATA_DATA)
+
+  var pos = 0
+  for w in 27..46:
+    g_ata_model[pos] = ((id[w] >> (8 to u16)) & (0xFF to u16)) to u8
+    pos = pos + 1
+    g_ata_model[pos] = (id[w] & (0xFF to u16)) to u8
+    pos = pos + 1
+  while pos > 0 and (g_ata_model[pos - 1] == (32 to u8) or g_ata_model[pos - 1] == (0 to u8)):
+    pos = pos - 1
+  g_ata_model[pos] = 0 to u8
+  if pos == 0:
+    g_ata_model[0] = 65 to u8
+    g_ata_model[1] = 84 to u8
+    g_ata_model[2] = 65 to u8
+    g_ata_model[3] = 0 to u8
+
+  g_ata_sectors = (id[60] to u32) | ((id[61] to u32) << (16 to u32))
+  g_ata_present = g_ata_sectors > (0 to u32)
+  return g_ata_present
+
+@noalloc
+ata_read_sector(lba: u32, buf: Ptr<u8>) -> bool:
+  if not g_ata_present:
+    return false
+  if not ata_wait_not_bsy():
+    return false
+  outb(ATA_DRIVE_HD, ((0xE0 to u32) | ((lba >> (24 to u32)) & (0x0F to u32))) to u8)
+  ata_delay_400ns()
+  outb(ATA_SECCNT, 1 to u8)
+  outb(ATA_LBA_LO, (lba & (0xFF to u32)) to u8)
+  outb(ATA_LBA_MID, ((lba >> (8 to u32)) & (0xFF to u32)) to u8)
+  outb(ATA_LBA_HI, ((lba >> (16 to u32)) & (0xFF to u32)) to u8)
+  outb(ATA_CMD, 0x20 to u8)
+  ata_delay_400ns()
+  if not ata_wait_drq():
+    return false
+  unsafe:
+    for i in 0..<256:
+      w = inw(ATA_DATA)
+      buf.offset(i * 2).write((w & (0xFF to u16)) to u8)
+      buf.offset(i * 2 + 1).write(((w >> (8 to u16)) & (0xFF to u16)) to u8)
+  return true
+
+@noalloc
+ata_write_sector(lba: u32, buf: Ptr<u8>) -> bool:
+  if not g_ata_present:
+    return false
+  if not ata_wait_not_bsy():
+    return false
+  outb(ATA_DRIVE_HD, ((0xE0 to u32) | ((lba >> (24 to u32)) & (0x0F to u32))) to u8)
+  ata_delay_400ns()
+  outb(ATA_SECCNT, 1 to u8)
+  outb(ATA_LBA_LO, (lba & (0xFF to u32)) to u8)
+  outb(ATA_LBA_MID, ((lba >> (8 to u32)) & (0xFF to u32)) to u8)
+  outb(ATA_LBA_HI, ((lba >> (16 to u32)) & (0xFF to u32)) to u8)
+  outb(ATA_CMD, 0x30 to u8)
+  ata_delay_400ns()
+  if not ata_wait_drq():
+    return false
+  unsafe:
+    for i in 0..<256:
+      b0 = buf.offset(i * 2).read() to u16
+      b1 = buf.offset(i * 2 + 1).read() to u16
+      outw(ATA_DATA, b0 | (b1 << (8 to u16)))
+  outb(ATA_CMD, 0xE7 to u8)
+  ata_wait_not_bsy()
+  return true
+
+# =========================================================================
+# Standard FAT32 Filesystem (Pure Quds @noalloc)
+# =========================================================================
+
+@noalloc
+clus_to_lba(clus: u32) -> u32 = g_data_lba + (clus - (2 to u32)) * g_sec_per_clus
+
+@noalloc
+fat32_get_fat(clus: u32) -> u32:
+  fat_off = clus * (4 to u32)
+  sec = g_fat_lba + (fat_off / (512 to u32))
+  ent_off = (fat_off % (512 to u32)) to int
+  unsafe:
+    if not ata_read_sector(sec, g_fat_buf.asPtr()):
+      return 0x0FFFFFFF to u32
+    return rd32_ptr(g_fat_buf.asPtr(), ent_off) & (0x0FFFFFFF to u32)
+
+@noalloc
+fat32_set_fat(clus: u32, val: u32) -> bool:
+  fat_off = clus * (4 to u32)
+  rel_sec = fat_off / (512 to u32)
+  ent_off = (fat_off % (512 to u32)) to int
+  var f: u32 = 0 to u32
+  while f < g_num_fats:
+    sec = g_fat_lba + f * g_fat_sz + rel_sec
+    unsafe:
+      if not ata_read_sector(sec, g_fat_buf.asPtr()):
+        return false
+      old_hi = rd32_ptr(g_fat_buf.asPtr(), ent_off) & (0xF0000000 to u32)
+      wr32_ptr(g_fat_buf.asPtr(), ent_off, old_hi | (val & (0x0FFFFFFF to u32)))
+      if not ata_write_sector(sec, g_fat_buf.asPtr()):
+        return false
+    f = f + (1 to u32)
+  return true
+
+@noalloc
+fat32_alloc_cluster() -> u32:
+  var max_c: u32 = g_total_clus + (2 to u32)
+  if max_c > (65536 to u32):
+    max_c = 65536 to u32
+  var c: u32 = 3 to u32
+  while c < max_c:
+    if fat32_get_fat(c) == (0 to u32):
+      if not fat32_set_fat(c, 0x0FFFFFFF to u32):
+        return 0 to u32
+      for i in 0..<512:
+        g_sec_buf[i] = 0 to u8
+      lba = clus_to_lba(c)
+      var s: u32 = 0 to u32
+      while s < g_sec_per_clus:
+        unsafe:
+          ata_write_sector(lba + s, g_sec_buf.asPtr())
+        s = s + (1 to u32)
+      return c
+    c = c + (1 to u32)
+  return 0 to u32
+
+@noalloc
+fat32_free_chain(start_clus: u32) -> void:
+  var c: u32 = start_clus
+  var guard = 0
+  while c >= (2 to u32) and c < (0x0FFFFFF8 to u32) and guard < 1024:
+    next = fat32_get_fat(c)
+    fat32_set_fat(c, 0 to u32)
+    c = next
+    guard = guard + 1
+
+@noalloc
+up_ascii(ch: u8) -> u8:
+  if ch >= (97 to u8) and ch <= (122 to u8):
+    return (ch - (32 to u8))
+  return ch
+
+@noalloc
+fat32_path_to_83(path: Ptr<u8>, out11: Ptr<u8>) -> void:
+  unsafe:
+    for i in 0..<11:
+      out11.offset(i).write(32 to u8)
+    if path == null:
+      return
+    var base_idx = 0
+    var p = 0
+    while path.offset(p).read() != (0 to u8):
+      if path.offset(p).read() == (47 to u8):
+        base_idx = p + 1
+      p = p + 1
+    var ni = 0
+    var cur = base_idx
+    while path.offset(cur).read() != (0 to u8) and path.offset(cur).read() != (46 to u8) and ni < 8:
+      out11.offset(ni).write(up_ascii(path.offset(cur).read()))
+      ni = ni + 1
+      cur = cur + 1
+    while path.offset(cur).read() != (0 to u8) and path.offset(cur).read() != (46 to u8):
+      cur = cur + 1
+    if path.offset(cur).read() == (46 to u8):
+      cur = cur + 1
+      var ei = 0
+      while path.offset(cur).read() != (0 to u8) and ei < 3:
+        out11.offset(8 + ei).write(up_ascii(path.offset(cur).read()))
+        ei = ei + 1
+        cur = cur + 1
+
+@noalloc
+name83_eq(ent: Ptr<u8>, target: Ptr<u8>) -> bool:
+  unsafe:
+    for i in 0..<11:
+      if ent.offset(i).read() != target.offset(i).read():
+        return false
+  return true
+
+@noalloc
+name83_to_str(ent: Ptr<u8>, out: Ptr<u8>) -> void:
+  unsafe:
+    var p = 0
+    for i in 0..<8:
+      c = ent.offset(i).read()
+      if c != (32 to u8):
+        out.offset(p).write(c)
+        p = p + 1
+    var has_ext = false
+    for i in 8..<11:
+      if ent.offset(i).read() != (32 to u8):
+        has_ext = true
+    if has_ext:
+      out.offset(p).write(46 to u8)
+      p = p + 1
+      for i in 8..<11:
+        c = ent.offset(i).read()
+        if c != (32 to u8):
+          out.offset(p).write(c)
+          p = p + 1
+    out.offset(p).write(0 to u8)
+
+@noalloc
+fat32_is_vbr(sec: Ptr<u8>) -> bool:
+  unsafe:
+    if sec.offset(510).read() != (0x55 to u8) or sec.offset(511).read() != (0xAA to u8):
+      return false
+    if rd16_ptr(sec, 11) != (512 to u16):
+      return false
+    if sec.offset(13).read() == (0 to u8):
+      return false
+    if rd32_ptr(sec, 36) == (0 to u32):
+      return false
+    return sec.offset(82).read() == (70 to u8) and sec.offset(83).read() == (65 to u8) and sec.offset(84).read() == (84 to u8) and sec.offset(85).read() == (51 to u8) and sec.offset(86).read() == (50 to u8)
+
+@noalloc
+public ata_fat32_init() -> bool:
+  g_fat_mounted = false
+  if not ata_identify_primary():
+    return false
+  unsafe:
+    if not ata_read_sector(0 to u32, g_sec_buf.asPtr()):
+      return false
+
+    var vbr_lba: u32 = 0 to u32
+    if fat32_is_vbr(g_sec_buf.asPtr()):
+      vbr_lba = 0 to u32
+    else if g_sec_buf[510] == (0x55 to u8) and g_sec_buf[511] == (0xAA to u8):
+      for p in 0..<4:
+        start_lba = rd32_ptr(g_sec_buf.asPtr(), 446 + p * 16 + 8)
+        if start_lba > (0 to u32) and ata_read_sector(start_lba, g_dir_buf.asPtr()) and fat32_is_vbr(g_dir_buf.asPtr()):
+          vbr_lba = start_lba
+          for i in 0..<512:
+            g_sec_buf[i] = g_dir_buf[i]
+          break
+      if not fat32_is_vbr(g_sec_buf.asPtr()):
+        return false
+    else:
+      return false
+
+    g_part_lba = vbr_lba
+    g_sec_per_clus = g_sec_buf[13] to u32
+    rsvd = rd16_ptr(g_sec_buf.asPtr(), 14) to u32
+    g_num_fats = g_sec_buf[16] to u32
+    g_fat_sz = rd32_ptr(g_sec_buf.asPtr(), 36)
+    g_root_clus = rd32_ptr(g_sec_buf.asPtr(), 44)
+    tot_s = rd32_ptr(g_sec_buf.asPtr(), 32)
+    g_fat_lba = g_part_lba + rsvd
+    g_data_lba = g_fat_lba + g_num_fats * g_fat_sz
+    if tot_s > (rsvd + g_num_fats * g_fat_sz):
+      g_total_clus = (tot_s - rsvd - g_num_fats * g_fat_sz) / g_sec_per_clus
+    else:
+      g_total_clus = 1024 to u32
+
+    var lp = 0
+    for i in 0..<11:
+      g_vol_label[lp] = g_sec_buf[71 + i]
+      lp = lp + 1
+    while lp > 0 and g_vol_label[lp - 1] == (32 to u8):
+      lp = lp - 1
+    g_vol_label[lp] = 0 to u8
+    if lp == 0:
+      fb = "FAT32_DISK".asCStr()
+      for i in 0..<10:
+        g_vol_label[i] = fb.offset(i).read()
+      g_vol_label[10] = 0 to u8
+
+  g_fat_mounted = true
+  return true
+
+@noalloc
+public ata_fat32_mounted() -> bool = g_fat_mounted
+
+@noalloc
+public ata_disk_model_ptr() -> Ptr<u8>:
+  unsafe:
+    return g_ata_model.asPtr()
+
+@noalloc
+public fat32_volume_label_ptr() -> Ptr<u8>:
+  unsafe:
+    return g_vol_label.asPtr()
+
+@noalloc
+public ata_disk_size_mb() -> int = (g_ata_sectors / (2048 to u32)) to int
+
+@noalloc
+public fat32_read_file(path: Ptr<u8>, out_buf: Ptr<u8>, max_len: int) -> int:
+  if not g_fat_mounted or path == null or out_buf == null or max_len <= 0:
+    return -1
+  var target: [u8; 11] = [0 to u8; 11]
+  unsafe:
+    fat32_path_to_83(path, target.asPtr())
+
+    var dir_clus: u32 = g_root_clus
+    var file_clus: u32 = 0 to u32
+    var file_size: u32 = 0 to u32
+    var found = false
+    var cg = 0
+
+    while cg < 64 and dir_clus >= (2 to u32) and dir_clus < (0x0FFFFFF8 to u32) and not found:
+      base_lba = clus_to_lba(dir_clus)
+      var s: u32 = 0 to u32
+      while s < g_sec_per_clus and not found:
+        if not ata_read_sector(base_lba + s, g_dir_buf.asPtr()):
+          return -1
+        var off = 0
+        while off < 512:
+          ent = g_dir_buf.asPtr().offset(off)
+          e0 = ent.read()
+          if e0 == (0 to u8):
+            cg = 999
+            break
+          e11 = ent.offset(11).read()
+          if e0 != (0xE5 to u8) and (e11 & (0x08 to u8)) == (0 to u8) and (e11 & (0x10 to u8)) == (0 to u8):
+            if name83_eq(ent, target.asPtr()):
+              file_clus = ((rd16_ptr(ent, 20) to u32) << (16 to u32)) | (rd16_ptr(ent, 26) to u32)
+              file_size = rd32_ptr(ent, 28)
+              found = true
+              break
+          off = off + 32
+        s = s + (1 to u32)
+      if not found and cg < 64:
+        dir_clus = fat32_get_fat(dir_clus)
+      cg = cg + 1
+
+    if not found:
+      return -1
+    var to_read: int = file_size to int
+    if to_read >= max_len:
+      to_read = max_len - 1
+
+    var copied = 0
+    var cur: u32 = file_clus
+    var rcg = 0
+    while rcg < 256 and copied < to_read and cur >= (2 to u32) and cur < (0x0FFFFFF8 to u32):
+      base_lba = clus_to_lba(cur)
+      var s: u32 = 0 to u32
+      while s < g_sec_per_clus and copied < to_read:
+        if not ata_read_sector(base_lba + s, g_sec_buf.asPtr()):
+          break
+        var b = 0
+        while b < 512 and copied < to_read:
+          out_buf.offset(copied).write(g_sec_buf[b])
+          copied = copied + 1
+          b = b + 1
+        s = s + (1 to u32)
+      cur = fat32_get_fat(cur)
+      rcg = rcg + 1
+    out_buf.offset(copied).write(0 to u8)
+    return copied
+
+@noalloc
+public fat32_write_file(path: Ptr<u8>, data: Ptr<u8>, len: int) -> int:
+  if not g_fat_mounted or path == null or len < 0:
+    return -1
+  var target: [u8; 11] = [0 to u8; 11]
+  unsafe:
+    fat32_path_to_83(path, target.asPtr())
+
+    var dir_clus: u32 = g_root_clus
+    var match_lba: u32 = 0 to u32
+    var free_lba: u32 = 0 to u32
+    var match_off = -1
+    var free_off = -1
+    var old_first_clus: u32 = 0 to u32
+
+    var cg = 0
+    while cg < 64 and dir_clus >= (2 to u32) and dir_clus < (0x0FFFFFF8 to u32) and match_off < 0:
+      base_lba = clus_to_lba(dir_clus)
+      var s: u32 = 0 to u32
+      while s < g_sec_per_clus and match_off < 0:
+        lba = base_lba + s
+        if not ata_read_sector(lba, g_dir_buf.asPtr()):
+          return -1
+        var off = 0
+        while off < 512:
+          ent = g_dir_buf.asPtr().offset(off)
+          e0 = ent.read()
+          if e0 == (0 to u8) or e0 == (0xE5 to u8):
+            if free_off < 0:
+              free_lba = lba
+              free_off = off
+            if e0 == (0 to u8):
+              cg = 999
+              break
+            off = off + 32
+            continue
+          e11 = ent.offset(11).read()
+          if (e11 & (0x08 to u8)) == (0 to u8) and (e11 & (0x10 to u8)) == (0 to u8):
+            if name83_eq(ent, target.asPtr()):
+              match_lba = lba
+              match_off = off
+              old_first_clus = ((rd16_ptr(ent, 20) to u32) << (16 to u32)) | (rd16_ptr(ent, 26) to u32)
+              break
+          off = off + 32
+        s = s + (1 to u32)
+      if match_off < 0 and cg < 64:
+        dir_clus = fat32_get_fat(dir_clus)
+      cg = cg + 1
+
+    ent_lba = if match_off >= 0: match_lba else: free_lba
+    ent_off = if match_off >= 0: match_off else: free_off
+    if ent_off < 0:
+      return -1
+
+    if old_first_clus >= (2 to u32):
+      fat32_free_chain(old_first_clus)
+
+    clus_bytes: u64 = (g_sec_per_clus * (512 to u32)) to u64
+    needed_clus: u32 = if len == 0: (1 to u32) else: ((((len to u64) + clus_bytes - (1 to u64)) / clus_bytes) to u32)
+    var first_clus: u32 = 0 to u32
+    var prev_clus: u32 = 0 to u32
+    var written = 0
+
+    var ci: u32 = 0 to u32
+    while ci < needed_clus:
+      c = fat32_alloc_cluster()
+      if c == (0 to u32):
+        return -1
+      if first_clus == (0 to u32):
+        first_clus = c
+      if prev_clus != (0 to u32):
+        fat32_set_fat(prev_clus, c)
+      prev_clus = c
+
+      base_lba = clus_to_lba(c)
+      var s: u32 = 0 to u32
+      while s < g_sec_per_clus:
+        for b in 0..<512:
+          if written < len:
+            g_sec_buf[b] = data.offset(written).read()
+            written = written + 1
+          else:
+            g_sec_buf[b] = 0 to u8
+        if not ata_write_sector(base_lba + s, g_sec_buf.asPtr()):
+          return -1
+        s = s + (1 to u32)
+      ci = ci + (1 to u32)
+
+    if not ata_read_sector(ent_lba, g_dir_buf.asPtr()):
+      return -1
+    ent = g_dir_buf.asPtr().offset(ent_off)
+    for i in 0..<32:
+      ent.offset(i).write(0 to u8)
+    for i in 0..<11:
+      ent.offset(i).write(target[i])
+    ent.offset(11).write(0x20 to u8)
+    wr16_ptr(ent, 20, ((first_clus >> (16 to u32)) & (0xFFFF to u32)) to u16)
+    wr16_ptr(ent, 26, (first_clus & (0xFFFF to u32)) to u16)
+    wr32_ptr(ent, 28, len to u32)
+    if not ata_write_sector(ent_lba, g_dir_buf.asPtr()):
+      return -1
+
+    return len
+
+@noalloc
+public fat32_list_root(out_items: Ptr<Fat32DirInfo>, max_items: int) -> int:
+  if not g_fat_mounted or out_items == null or max_items <= 0:
+    return 0
+  var count = 0
+  var dir_clus: u32 = g_root_clus
+  var cg = 0
+  unsafe:
+    while cg < 32 and dir_clus >= (2 to u32) and dir_clus < (0x0FFFFFF8 to u32) and count < max_items:
+      base_lba = clus_to_lba(dir_clus)
+      var s: u32 = 0 to u32
+      while s < g_sec_per_clus and count < max_items:
+        if not ata_read_sector(base_lba + s, g_dir_buf.asPtr()):
+          return count
+        var off = 0
+        while off < 512 and count < max_items:
+          ent = g_dir_buf.asPtr().offset(off)
+          e0 = ent.read()
+          if e0 == (0 to u8):
+            return count
+          e11 = ent.offset(11).read()
+          if e0 != (0xE5 to u8) and (e11 & (0x08 to u8)) == (0 to u8) and (e11 & (0x10 to u8)) == (0 to u8) and e11 != (0x0F to u8):
+            var info = Fat32DirInfo()
+            name83_to_str(ent, info.name.asPtr())
+            info.size_bytes = rd32_ptr(ent, 28) to int
+            out_items.offset(count).write(info)
+            count = count + 1
+          off = off + 32
+        s = s + (1 to u32)
+      dir_clus = fat32_get_fat(dir_clus)
+      cg = cg + 1
+  return count

@@ -120,7 +120,7 @@ public render_desktop(mx: int, my: int, clicked: bool) -> void:
   hal.rect_a(0, 0, w, 34, 0x0F131A, 235)
   hal.rect(0, 33, w, 1, COL_BORDER)
   draw_quds_logo(12, 6)
-  hal.text_bold(42, 9, "QudsOS 0.1", COL_TEXT, 1)
+  hal.text_bold(42, 9, "QudsOS 0.2", COL_TEXT, 1)
   hal.rrect(128, 7, 134, 20, 4, 0x1A2C3E)
   hal.text(136, 10, "x86_64 Freestanding", COL_ACCENT, 0)
 

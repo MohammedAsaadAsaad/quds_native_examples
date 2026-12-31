@@ -1,0 +1,139 @@
+# QudsOS User-Space Syscall Library (100% Pure Quds — int $0x80)
+# Zero C files, zero header files, zero assembly files!
+# Compiled completely independently inside notepad.elf @ 0x00800000.
+
+@naked
+@noalloc
+@section(".text.entry")
+@export("_start")
+_start() -> void:
+  unsafe:
+    asm("call app_main\n\txor %rax, %rax\n\tint $0x80\n\t1:\n\thlt\n\tjmp 1b")
+
+@noalloc
+@noinline
+quds_syscall6(num: int, a1: int, a2: int, a3: int, a4: int, a5: int, a6: int) -> int:
+  var args: [int; 7] = [num, a1, a2, a3, a4, a5, a6]
+  var ret: int = 0
+  unsafe:
+    p = args.asPtr() to int
+    asm(
+      "movq 0(%1), %%rax\n\tmovq 8(%1), %%rdi\n\tmovq 16(%1), %%rsi\n\tmovq 24(%1), %%rdx\n\tmovq 32(%1), %%r10\n\tmovq 40(%1), %%r8\n\tmovq 48(%1), %%r9\n\tint $0x80",
+      out("=a", ret),
+      in("b", p),
+      clobber("rdi"),
+      clobber("rsi"),
+      clobber("rdx"),
+      clobber("rcx"),
+      clobber("r8"),
+      clobber("r9"),
+      clobber("r10"),
+      clobber("r11"),
+      clobber("memory")
+    )
+  return ret
+
+@noalloc
+public os_exit() -> void:
+  quds_syscall6(0, 0, 0, 0, 0, 0, 0)
+  while true:
+    unsafe:
+      asm("hlt")
+
+@noalloc
+public os_ticks() -> int = quds_syscall6(1, 0, 0, 0, 0, 0, 0)
+
+@noalloc
+public os_get_tid() -> int = quds_syscall6(2, 0, 0, 0, 0, 0, 0)
+
+@noalloc
+public os_log(msg: String) -> void:
+  unsafe:
+    quds_syscall6(30, msg.asCStr() to int, msg.byteLength, 0, 0, 0, 0)
+
+@noalloc
+public os_halt_tick() -> void:
+  unsafe:
+    asm("hlt")
+
+@noalloc
+public os_win_create(title: String, x: int, y: int, w: int, h: int, accent: int) -> int:
+  unsafe:
+    return quds_syscall6(10, title.asCStr() to int, x, y, w, h, accent)
+
+@noalloc
+public os_win_clear(rgb: int) -> void:
+  quds_syscall6(11, rgb, 0, 0, 0, 0, 0)
+
+@noalloc
+public os_win_rect(x: int, y: int, w: int, h: int, rgb: int) -> void:
+  quds_syscall6(12, x, y, w, h, rgb, 0)
+
+@noalloc
+win_text_raw(x: int, y: int, ptr: Ptr<u8>, len: int, rgb: int, scale: int, bold: bool) -> void:
+  b = if bold: 1 else: 0
+  style = ((scale & 3) << 1) | b
+  unsafe:
+    quds_syscall6(13, x, y, ptr to int, len, rgb, style)
+
+@noalloc
+public os_win_text(x: int, y: int, s: String, rgb: int, scale: int, bold: bool) -> void:
+  unsafe:
+    win_text_raw(x, y, s.asCStr(), s.byteLength, rgb, scale, bold)
+
+@noalloc
+public os_win_text_bytes(x: int, y: int, buf: Ptr<u8>, len: int, rgb: int, scale: int, bold: bool) -> void:
+  win_text_raw(x, y, buf, len, rgb, scale, bold)
+
+@noalloc
+public os_win_text_i64(x: int, y: int, v: int, rgb: int, scale: int) -> void:
+  var buf: [u8; 24] = [0 to u8; 24]
+  var tmp: [u8; 24] = [0 to u8; 24]
+  var out = 0
+  var val = v
+  if val < 0:
+    buf[out] = 45 to u8
+    out = out + 1
+    val = -val
+  if val == 0:
+    buf[out] = 48 to u8
+    out = out + 1
+  else:
+    var p = 0
+    var uv: u64 = val to u64
+    while uv > (0 to u64) and p < 22:
+      d = (uv % (10 to u64)) to int
+      tmp[p] = (48 + d) to u8
+      p = p + 1
+      uv = uv / (10 to u64)
+    while p > 0:
+      p = p - 1
+      buf[out] = tmp[p]
+      out = out + 1
+  buf[out] = 0 to u8
+  unsafe:
+    win_text_raw(x, y, buf.asPtr(), out, rgb, scale, false)
+
+@noalloc
+public os_win_set_title(title: String) -> void:
+  unsafe:
+    quds_syscall6(16, title.asCStr() to int, 0, 0, 0, 0, 0)
+
+@noalloc
+public os_win_is_open() -> bool = quds_syscall6(17, 0, 0, 0, 0, 0, 0) != 0
+
+@noalloc
+public os_win_poll_key() -> int = quds_syscall6(14, 0, 0, 0, 0, 0, 0)
+
+@noalloc
+public os_win_poll_click() -> int = quds_syscall6(15, 0, 0, 0, 0, 0, 0)
+
+@noalloc
+public os_vfs_read(path: String, buf: Ptr<u8>, max_len: int) -> int:
+  unsafe:
+    return quds_syscall6(21, path.asCStr() to int, buf to int, max_len, 0, 0, 0)
+
+@noalloc
+public os_vfs_write(path: String, buf: Ptr<u8>, len: int) -> int:
+  unsafe:
+    return quds_syscall6(20, path.asCStr() to int, buf to int, len, 0, 0, 0)

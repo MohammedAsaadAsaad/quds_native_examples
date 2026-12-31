@@ -3,26 +3,7 @@
 # 100% Pure @noalloc Quds multi-line editor using fixed-size arrays [T; N] & static var (.bss)!
 # Communicates with QudsOS strictly via x86_64 `int $0x80` software interrupt syscalls!
 
-extern "C" header "libqudsos.h":
-  os_exit() -> void
-  os_ticks() -> int
-  os_get_tid() -> int
-  os_log(msg: String) -> void
-  os_halt_tick() -> void
-
-  os_win_create(title: String, x: int, y: int, w: int, h: int, accent: int) -> int
-  os_win_clear(rgb: int) -> void
-  os_win_rect(x: int, y: int, w: int, h: int, rgb: int) -> void
-  os_win_text(x: int, y: int, s: String, rgb: int, scale: int, bold: bool) -> void
-  os_win_text_bytes(x: int, y: int, buf: Ptr<u8>, len: int, rgb: int, scale: int, bold: bool) -> void
-  os_win_text_i64(x: int, y: int, v: int, rgb: int, scale: int) -> void
-  os_win_set_title(title: String) -> void
-  os_win_is_open() -> bool
-  os_win_poll_key() -> int
-  os_win_poll_click() -> int
-
-  os_vfs_read(path: String, buf: Ptr<u8>, max_len: int) -> int
-  os_vfs_write(path: String, buf: Ptr<u8>, len: int) -> int
+use os_sys
 
 const WIN_W = 520
 const WIN_H = 360

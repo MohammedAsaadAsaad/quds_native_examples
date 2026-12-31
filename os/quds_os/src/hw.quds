@@ -1,0 +1,2024 @@
+# QudsOS 0.2 — 100% Pure Quds x86_64 Bare-Metal HAL, Preemptive Scheduler, ELF64 Loader & Shell
+# Zero C files, zero header files, zero libc, zero heap (@noalloc)!
+
+use ata_fat32 as fat
+use fb as fb
+
+# Assembly ISR trampolines & linker boundary symbols from boot.S / linker.ld
+extern "C":
+  irq0_stub() -> void
+  irq1_stub() -> void
+  irq12_stub() -> void
+  irq_master_spurious() -> void
+  irq_slave_spurious() -> void
+  exc_default_stub() -> void
+  syscall80_stub() -> void
+  _kernel_start() -> void
+  _kernel_end() -> void
+  quds_worker_primes() -> void
+  quds_worker_heartbeat() -> void
+  quds_worker_monitor() -> void
+  quds_worker_idle() -> void
+  quds_worker_extra() -> void
+
+# =========================================================================
+# Low-Level x86_64 Hardware Instructions (Inline Assembly)
+# =========================================================================
+
+@noalloc
+outb(port: u16, val: u8) -> void:
+  unsafe:
+    asm("outb %0, %1", in("a", val), in("Nd", port))
+
+@noalloc
+inb(port: u16) -> u8:
+  var ret: u8 = 0 to u8
+  unsafe:
+    asm("inb %1, %0", out("=a", ret), in("Nd", port))
+  return ret
+
+@noalloc
+io_wait() -> void:
+  outb(0x80 to u16, 0 to u8)
+
+@noalloc
+cli_hw() -> void:
+  unsafe:
+    asm("cli", clobber("memory"))
+
+@noalloc
+sti_hw() -> void:
+  unsafe:
+    asm("sti", clobber("memory"))
+
+@noalloc
+hlt_hw() -> void:
+  unsafe:
+    asm("hlt", clobber("memory"))
+
+@noalloc
+lidt_hw(idtr_ptr: Ptr<void>) -> void:
+  unsafe:
+    p = idtr_ptr to u64
+    asm("lidt (%0)", in("r", p), clobber("memory"))
+
+# =========================================================================
+# Minimal Freestanding C-String & Formatting Helpers
+# =========================================================================
+
+@noalloc
+kstrlen(s: Ptr<u8>) -> int:
+  if s == null:
+    return 0
+  var n = 0
+  unsafe:
+    while s.offset(n).read() != (0 to u8):
+      n = n + 1
+  return n
+
+@noalloc
+kstrcpy_n(dst: Ptr<u8>, src: Ptr<u8>, max_len: int) -> void:
+  if dst == null or max_len <= 0:
+    return
+  var i = 0
+  unsafe:
+    if src != null:
+      while i + 1 < max_len:
+        c = src.offset(i).read()
+        if c == (0 to u8):
+          break
+        dst.offset(i).write(c)
+        i = i + 1
+    dst.offset(i).write(0 to u8)
+
+@noalloc
+kstreq(a: Ptr<u8>, b: Ptr<u8>) -> bool:
+  var i = 0
+  unsafe:
+    while true:
+      ca = a.offset(i).read()
+      cb = b.offset(i).read()
+      if ca != cb:
+        return false
+      if ca == (0 to u8):
+        return true
+      i = i + 1
+  return false
+
+@noalloc
+kstartswith(s: Ptr<u8>, pre: Ptr<u8>) -> bool:
+  var i = 0
+  unsafe:
+    while true:
+      cp = pre.offset(i).read()
+      if cp == (0 to u8):
+        return true
+      if s.offset(i).read() != cp:
+        return false
+      i = i + 1
+  return false
+
+@noalloc
+kfmt_i64(buf: Ptr<u8>, v_in: int) -> int:
+  var tmp: [u8; 32] = [0 to u8; 32]
+  var out = 0
+  var v = v_in
+  unsafe:
+    if v < 0:
+      buf.offset(out).write(45 to u8)
+      out = out + 1
+      v = -v
+    if v == 0:
+      buf.offset(out).write(48 to u8)
+      out = out + 1
+      buf.offset(out).write(0 to u8)
+      return out
+    var p = 0
+    var uv: u64 = v to u64
+    while uv > (0 to u64) and p < 30:
+      d = (uv % (10 to u64)) to int
+      tmp[p] = (48 + d) to u8
+      p = p + 1
+      uv = uv / (10 to u64)
+    while p > 0:
+      p = p - 1
+      buf.offset(out).write(tmp[p])
+      out = out + 1
+    buf.offset(out).write(0 to u8)
+  return out
+
+@noalloc
+kfmt_hex(buf: Ptr<u8>, v: u64) -> int:
+  unsafe:
+    hex = "0123456789ABCDEF".asCStr()
+    buf.offset(0).write(48 to u8)
+    buf.offset(1).write(120 to u8)
+    var p = 2
+    var started = false
+    var shift = 60
+    while shift >= 0:
+      nib = ((v >> (shift to u64)) & (0xF to u64)) to int
+      if nib != 0 or started or shift == 0:
+        started = true
+        buf.offset(p).write(hex.offset(nib).read())
+        p = p + 1
+      shift = shift - 4
+    buf.offset(p).write(0 to u8)
+    return p
+
+# =========================================================================
+# COM1 Serial Output (0x3F8)
+# =========================================================================
+
+@noalloc
+serial_init() -> void:
+  outb(0x3F9 to u16, 0x00 to u8)
+  outb(0x3FB to u16, 0x80 to u8)
+  outb(0x3F8 to u16, 0x03 to u8)
+  outb(0x3F9 to u16, 0x00 to u8)
+  outb(0x3FB to u16, 0x03 to u8)
+  outb(0x3FA to u16, 0xC7 to u8)
+  outb(0x3FC to u16, 0x0B to u8)
+
+@noalloc
+serial_putc(c: u8) -> void:
+  var spin = 0
+  while spin < 10000:
+    if (inb(0x3FD to u16) & (0x20 to u8)) != (0 to u8):
+      break
+    spin = spin + 1
+  outb(0x3F8 to u16, c)
+
+@noalloc
+serial_puts_ptr(s: Ptr<u8>) -> void:
+  if s == null:
+    return
+  var i = 0
+  unsafe:
+    while true:
+      c = s.offset(i).read()
+      if c == (0 to u8):
+        break
+      serial_putc(c)
+      i = i + 1
+
+@noalloc
+public hw_serial_str(s: String) -> void:
+  n = s.byteLength
+  unsafe:
+    p = s.asCStr()
+    var i = 0
+    while i < n:
+      serial_putc(p.offset(i).read())
+      i = i + 1
+
+@noalloc
+public hw_serial_i64(v: int) -> void:
+  var buf: [u8; 32] = [0 to u8; 32]
+  unsafe:
+    kfmt_i64(buf.asPtr(), v)
+    serial_puts_ptr(buf.asPtr())
+
+@noalloc
+public hw_serial_nl() -> void:
+  serial_putc(13 to u8)
+  serial_putc(10 to u8)
+
+# =========================================================================
+# CPUID Brand String & Physical Memory Manager (PMM)
+# =========================================================================
+
+static var g_cpu_brand: [u8; 64] = [0 to u8; 64]
+static var g_boot_name: [u8; 48] = [0 to u8; 48]
+
+static var g_ram_total_mb: int = 256
+static var g_ram_usable_mb: int = 250
+
+const PMM_MAX_FRAMES = 131072
+const PMM_BITMAP_LEN = 16384
+static var g_pmm_bitmap: [u8; PMM_BITMAP_LEN] = [0 to u8; PMM_BITMAP_LEN]
+static var g_pmm_total: int = 0
+static var g_pmm_used: int = 0
+
+@noalloc
+pmm_mark_used(frame: int) -> void:
+  if frame < 0 or frame >= PMM_MAX_FRAMES:
+    return
+  mask: u8 = ((1 to u32) << ((frame & 7) to u32)) to u8
+  idx = frame >> 3
+  if (g_pmm_bitmap[idx] & mask) == (0 to u8):
+    g_pmm_bitmap[idx] = g_pmm_bitmap[idx] | mask
+    g_pmm_used = g_pmm_used + 1
+
+@noalloc
+cpuid_call(leaf: u32, out_regs: Ptr<u32>) -> void:
+  var a: u32 = leaf
+  var b: u32 = 0 to u32
+  var c: u32 = 0 to u32
+  var d: u32 = 0 to u32
+  unsafe:
+    asm("cpuid", out("=a", a), out("=b", b), out("=c", c), out("=d", d), in("a", leaf), in("c", 0 to u32))
+    out_regs.offset(0).write(a)
+    out_regs.offset(1).write(b)
+    out_regs.offset(2).write(c)
+    out_regs.offset(3).write(d)
+
+@noalloc
+detect_cpu_brand() -> void:
+  unsafe:
+    kstrcpy_n(g_cpu_brand.asPtr(), "x86_64 Processor".asCStr(), 64)
+    kstrcpy_n(g_boot_name.asPtr(), "Multiboot2".asCStr(), 48)
+    var probe: [u32; 4] = [0 to u32; 4]
+    cpuid_call(0x80000000 to u32, probe.asPtr())
+    if probe[0] >= (0x80000004 to u32):
+      var regs: [u32; 12] = [0 to u32; 12]
+      cpuid_call(0x80000002 to u32, regs.asPtr())
+      cpuid_call(0x80000003 to u32, regs.asPtr().offset(4))
+      cpuid_call(0x80000004 to u32, regs.asPtr().offset(8))
+      raw = regs.asPtr() to Ptr<u8>
+      var src = 0
+      while src < 48 and raw.offset(src).read() == (32 to u8):
+        src = src + 1
+      var dst = 0
+      while src < 48 and dst < 60:
+        c = raw.offset(src).read()
+        if c == (0 to u8):
+          break
+        g_cpu_brand[dst] = c
+        dst = dst + 1
+        src = src + 1
+      g_cpu_brand[dst] = 0 to u8
+
+# =========================================================================
+# Multiboot2 Boot Info Parsing (@packed Hardware Structs)
+# =========================================================================
+
+@packed
+value class Mb2Tag:
+  tag_type: u32 = 0 to u32
+  size: u32 = 0 to u32
+
+@packed
+value class Mb2Framebuffer:
+  tag_type: u32 = 0 to u32
+  size: u32 = 0 to u32
+  addr: u64 = 0 to u64
+  pitch: u32 = 0 to u32
+  width: u32 = 0 to u32
+  height: u32 = 0 to u32
+  bpp: u8 = 0 to u8
+  fb_type: u8 = 0 to u8
+  reserved: u16 = 0 to u16
+
+@packed
+value class Mb2MmapEntry:
+  base_addr: u64 = 0 to u64
+  length: u64 = 0 to u64
+  mem_type: u32 = 0 to u32
+  reserved: u32 = 0 to u32
+
+@packed
+value class Mb2MmapTag:
+  tag_type: u32 = 0 to u32
+  size: u32 = 0 to u32
+  entry_size: u32 = 0 to u32
+  entry_version: u32 = 0 to u32
+
+@packed
+value class Mb2ModuleTag:
+  tag_type: u32 = 0 to u32
+  size: u32 = 0 to u32
+  mod_start: u32 = 0 to u32
+  mod_end: u32 = 0 to u32
+
+const MAX_APP_MODS = 8
+value class AppModule:
+  name: [u8; 48] = [0 to u8; 48]
+  start_addr: u64 = 0 to u64
+  size_bytes: u64 = 0 to u64
+
+static var g_app_mods: [AppModule; MAX_APP_MODS] = [AppModule(); MAX_APP_MODS]
+static var g_app_mod_count: int = 0
+
+@noalloc
+parse_multiboot2(magic: u64, addr: u64) -> void:
+  for i in 0..<PMM_BITMAP_LEN:
+    g_pmm_bitmap[i] = 0xFF to u8
+  g_pmm_total = 0
+  g_pmm_used = 0
+  g_app_mod_count = 0
+
+  if magic != (0x36D76289 to u64) or addr == (0 to u64):
+    hw_serial_str("[QudsOS] Warning: non-Multiboot2 entry\r\n")
+    return
+
+  unsafe:
+    total_size = ((addr to usize) to Ptr<u32>).read() to u64
+    var cur: u64 = addr + (8 to u64)
+    end_addr: u64 = addr + total_size
+    var usable_bytes: u64 = 0 to u64
+
+    while cur < end_addr:
+      tag = ((cur to usize) to Ptr<Mb2Tag>).read()
+      if tag.tag_type == (0 to u32) or tag.size < (8 to u32):
+        break
+
+      if tag.tag_type == (2 to u32):
+        cname = ((cur + (8 to u64)) to usize) to Ptr<u8>
+        kstrcpy_n(g_boot_name.asPtr(), cname, 48)
+      else if tag.tag_type == (3 to u32):
+        mod = ((cur to usize) to Ptr<Mb2ModuleTag>).read()
+        if g_app_mod_count < MAX_APP_MODS and mod.mod_end > mod.mod_start:
+          mi = g_app_mod_count
+          g_app_mod_count = g_app_mod_count + 1
+          cname = ((cur + (16 to u64)) to usize) to Ptr<u8>
+          if cname.read() != (0 to u8):
+            kstrcpy_n(g_app_mods[mi].name.asPtr(), cname, 48)
+          else:
+            kstrcpy_n(g_app_mods[mi].name.asPtr(), "app.elf".asCStr(), 48)
+          g_app_mods[mi].start_addr = mod.mod_start to u64
+          g_app_mods[mi].size_bytes = (mod.mod_end - mod.mod_start) to u64
+      else if tag.tag_type == (8 to u32):
+        fb_tag = ((cur to usize) to Ptr<Mb2Framebuffer>).read()
+        fb.fb_configure(fb_tag.addr, fb_tag.pitch, fb_tag.width to int, fb_tag.height to int, fb_tag.bpp to int)
+      else if tag.tag_type == (6 to u32):
+        mt = ((cur to usize) to Ptr<Mb2MmapTag>).read()
+        var ep: u64 = cur + (16 to u64)
+        eend: u64 = cur + (mt.size to u64)
+        while ep + (24 to u64) <= eend:
+          me = ((ep to usize) to Ptr<Mb2MmapEntry>).read()
+          if me.mem_type == (1 to u32):
+            usable_bytes = usable_bytes + me.length
+            f0 = ((me.base_addr + (4095 to u64)) >> (12 to u64)) to int
+            var f1 = ((me.base_addr + me.length) >> (12 to u64)) to int
+            if f1 > PMM_MAX_FRAMES: f1 = PMM_MAX_FRAMES
+            if f1 > g_pmm_total: g_pmm_total = f1
+            var f = f0
+            while f < f1:
+              mask: u8 = ((1 to u32) << ((f & 7) to u32)) to u8
+              g_pmm_bitmap[f >> 3] = g_pmm_bitmap[f >> 3] & (~mask)
+              f = f + 1
+          ep = ep + (mt.entry_size to u64)
+
+      tag_step: u64 = ((tag.size to u64) + (7 to u64)) & (~(7 to u64))
+      cur = cur + tag_step
+
+    if usable_bytes > (0 to u64):
+      g_ram_usable_mb = (usable_bytes / (1048576 to u64)) to int
+      g_ram_total_mb = ((usable_bytes + (4194304 to u64)) / (1048576 to u64)) to int
+
+    g_pmm_used = 0
+    var f = 0
+    while f < g_pmm_total:
+      mask: u8 = ((1 to u32) << ((f & 7) to u32)) to u8
+      if (g_pmm_bitmap[f >> 3] & mask) != (0 to u8):
+        g_pmm_used = g_pmm_used + 1
+      f = f + 1
+
+    k_end = fn_ptr(_kernel_end) to u64
+    k_end_frame = ((k_end + (4095 to u64)) >> (12 to u64)) to int
+    var kf = 0
+    while kf < k_end_frame and kf < g_pmm_total:
+      pmm_mark_used(kf)
+      kf = kf + 1
+
+    var m = 0
+    while m < g_app_mod_count:
+      mf0 = (g_app_mods[m].start_addr >> (12 to u64)) to int
+      mf1 = ((g_app_mods[m].start_addr + g_app_mods[m].size_bytes + (4095 to u64)) >> (12 to u64)) to int
+      var mf = mf0
+      while mf < mf1 and mf < g_pmm_total:
+        pmm_mark_used(mf)
+        mf = mf + 1
+      m = m + 1
+
+    var af = 0x800000 >> 12
+    while af < (0x900000 >> 12) and af < g_pmm_total:
+      pmm_mark_used(af)
+      af = af + 1
+
+# =========================================================================
+# x86_64 IDT, 8259 PIC Remap & 100 Hz PIT Timer
+# =========================================================================
+
+@packed
+value class IdtEntry:
+  offset_low: u16 = 0 to u16
+  selector: u16 = 0 to u16
+  ist: u8 = 0 to u8
+  type_attr: u8 = 0 to u8
+  offset_mid: u16 = 0 to u16
+  offset_high: u32 = 0 to u32
+  zero: u32 = 0 to u32
+
+@packed
+value class IdtPtr:
+  limit: u16 = 0 to u16
+  base: u64 = 0 to u64
+
+static var g_idt: [IdtEntry; 256] = [IdtEntry(); 256]
+
+@noalloc
+idt_set_gate(vec: int, addr: u64) -> void:
+  g_idt[vec] = IdtEntry(
+    offset_low: (addr & (0xFFFF to u64)) to u16,
+    selector: 0x08 to u16,
+    ist: 0 to u8,
+    type_attr: 0x8E to u8,
+    offset_mid: ((addr >> (16 to u64)) & (0xFFFF to u64)) to u16,
+    offset_high: ((addr >> (32 to u64)) & (0xFFFFFFFF to u64)) to u32,
+    zero: 0 to u32
+  )
+
+@noalloc
+pic_remap() -> void:
+  outb(0x20 to u16, 0x11 to u8)
+  io_wait()
+  outb(0xA0 to u16, 0x11 to u8)
+  io_wait()
+  outb(0x21 to u16, 0x20 to u8)
+  io_wait()
+  outb(0xA1 to u16, 0x28 to u8)
+  io_wait()
+  outb(0x21 to u16, 0x04 to u8)
+  io_wait()
+  outb(0xA1 to u16, 0x02 to u8)
+  io_wait()
+  outb(0x21 to u16, 0x01 to u8)
+  io_wait()
+  outb(0xA1 to u16, 0x01 to u8)
+  io_wait()
+  outb(0x21 to u16, 0xF8 to u8)
+  outb(0xA1 to u16, 0xEF to u8)
+
+@noalloc
+pit_init_100hz() -> void:
+  div = 11932
+  outb(0x43 to u16, 0x36 to u8)
+  outb(0x40 to u16, (div & 0xFF) to u8)
+  outb(0x40 to u16, ((div >> 8) & 0xFF) to u8)
+
+@noalloc
+@export("hw_irq_spurious_master")
+hw_irq_spurious_master() -> void:
+  outb(0x20 to u16, 0x20 to u8)
+
+@noalloc
+@export("hw_irq_spurious_slave")
+hw_irq_spurious_slave() -> void:
+  outb(0xA0 to u16, 0x20 to u8)
+  outb(0x20 to u16, 0x20 to u8)
+
+@noalloc
+@export("hw_exception_panic")
+hw_exception_panic(rsp: u64) -> void:
+  hw_serial_str("\r\n[QudsOS] CPU EXCEPTION PANIC rsp=")
+  var buf: [u8; 32] = [0 to u8; 32]
+  unsafe:
+    kfmt_hex(buf.asPtr(), rsp)
+    serial_puts_ptr(buf.asPtr())
+  hw_serial_str("\r\n")
+  while true:
+    hlt_hw()
+
+# =========================================================================
+# PS/2 Hardware Keyboard (IRQ1) & Mouse (IRQ12)
+# =========================================================================
+
+const KBD_Q_SIZE = 64
+static var g_kbd_q: [int; KBD_Q_SIZE] = [0; KBD_Q_SIZE]
+static var g_kbd_head: int = 0
+static var g_kbd_tail: int = 0
+static var g_shift_down: bool = false
+static var g_ctrl_down: bool = false
+
+@noalloc
+scancode_to_ascii(sc: int, shifted: bool) -> int:
+  if sc == 1: return 27
+  if sc == 14: return 8
+  if sc == 15: return 9
+  if sc == 28: return 13
+  if sc == 57: return 32
+  if sc == 55: return 42
+  if not shifted:
+    if sc == 2: return 49
+    if sc == 3: return 50
+    if sc == 4: return 51
+    if sc == 5: return 52
+    if sc == 6: return 53
+    if sc == 7: return 54
+    if sc == 8: return 55
+    if sc == 9: return 56
+    if sc == 10: return 57
+    if sc == 11: return 48
+    if sc == 12: return 45
+    if sc == 13: return 61
+    if sc == 16: return 113
+    if sc == 17: return 119
+    if sc == 18: return 101
+    if sc == 19: return 114
+    if sc == 20: return 116
+    if sc == 21: return 121
+    if sc == 22: return 117
+    if sc == 23: return 105
+    if sc == 24: return 111
+    if sc == 25: return 112
+    if sc == 26: return 91
+    if sc == 27: return 93
+    if sc == 30: return 97
+    if sc == 31: return 115
+    if sc == 32: return 100
+    if sc == 33: return 102
+    if sc == 34: return 103
+    if sc == 35: return 104
+    if sc == 36: return 106
+    if sc == 37: return 107
+    if sc == 38: return 108
+    if sc == 39: return 59
+    if sc == 40: return 39
+    if sc == 41: return 96
+    if sc == 43: return 92
+    if sc == 44: return 122
+    if sc == 45: return 120
+    if sc == 46: return 99
+    if sc == 47: return 118
+    if sc == 48: return 98
+    if sc == 49: return 110
+    if sc == 50: return 109
+    if sc == 51: return 44
+    if sc == 52: return 46
+    if sc == 53: return 47
+    return 0
+  if sc == 2: return 33
+  if sc == 3: return 64
+  if sc == 4: return 35
+  if sc == 5: return 36
+  if sc == 6: return 37
+  if sc == 7: return 94
+  if sc == 8: return 38
+  if sc == 9: return 42
+  if sc == 10: return 40
+  if sc == 11: return 41
+  if sc == 12: return 95
+  if sc == 13: return 43
+  if sc == 16: return 81
+  if sc == 17: return 87
+  if sc == 18: return 69
+  if sc == 19: return 82
+  if sc == 20: return 84
+  if sc == 21: return 89
+  if sc == 22: return 85
+  if sc == 23: return 73
+  if sc == 24: return 79
+  if sc == 25: return 80
+  if sc == 26: return 123
+  if sc == 27: return 125
+  if sc == 30: return 65
+  if sc == 31: return 83
+  if sc == 32: return 68
+  if sc == 33: return 70
+  if sc == 34: return 71
+  if sc == 35: return 72
+  if sc == 36: return 74
+  if sc == 37: return 75
+  if sc == 38: return 76
+  if sc == 39: return 58
+  if sc == 40: return 34
+  if sc == 41: return 126
+  if sc == 43: return 124
+  if sc == 44: return 90
+  if sc == 45: return 88
+  if sc == 46: return 67
+  if sc == 47: return 86
+  if sc == 48: return 66
+  if sc == 49: return 78
+  if sc == 50: return 77
+  if sc == 51: return 60
+  if sc == 52: return 62
+  if sc == 53: return 63
+  return 0
+
+@noalloc
+@export("hw_irq1_keyboard")
+hw_irq1_keyboard() -> void:
+  sc = inb(0x60 to u16) to int
+  if sc == 0x2A or sc == 0x36:
+    g_shift_down = true
+  else if sc == 0xAA or sc == 0xB6:
+    g_shift_down = false
+  else if sc == 0x1D:
+    g_ctrl_down = true
+  else if sc == 0x9D:
+    g_ctrl_down = false
+  else if (sc & 0x80) == 0 and sc < 128:
+    var ch = scancode_to_ascii(sc, g_shift_down)
+    if g_ctrl_down and ch >= 97 and ch <= 122:
+      ch = ch - 97 + 1
+    if ch != 0:
+      unsafe:
+        tail = addr_of(g_kbd_tail).volatile_read()
+        head = addr_of(g_kbd_head).volatile_read()
+        next = (tail + 1) % KBD_Q_SIZE
+        if next != head:
+          g_kbd_q[tail] = ch
+          addr_of(g_kbd_tail).volatile_write(next)
+  outb(0x20 to u16, 0x20 to u8)
+
+@noalloc
+public hw_poll_key() -> int:
+  unsafe:
+    head = addr_of(g_kbd_head).volatile_read()
+    tail = addr_of(g_kbd_tail).volatile_read()
+    if head == tail:
+      return 0
+    k = g_kbd_q[head]
+    addr_of(g_kbd_head).volatile_write((head + 1) % KBD_Q_SIZE)
+    return k
+
+static var g_mouse_x: int = 512
+static var g_mouse_y: int = 384
+static var g_mouse_left: bool = false
+static var g_prev_mouse_left: bool = false
+static var g_mouse_clicked: bool = false
+static var g_mouse_cycle: int = 0
+static var g_mouse_pkt: [i8; 3] = [0 to i8; 3]
+
+@noalloc
+ps2_wait_write() -> void:
+  var i = 0
+  while i < 100000:
+    if (inb(0x64 to u16) & (2 to u8)) == (0 to u8):
+      return
+    i = i + 1
+
+@noalloc
+ps2_wait_read() -> void:
+  var i = 0
+  while i < 100000:
+    if (inb(0x64 to u16) & (1 to u8)) != (0 to u8):
+      return
+    i = i + 1
+
+@noalloc
+ps2_mouse_write(val: u8) -> void:
+  ps2_wait_write()
+  outb(0x64 to u16, 0xD4 to u8)
+  ps2_wait_write()
+  outb(0x60 to u16, val)
+
+@noalloc
+ps2_mouse_init() -> void:
+  ps2_wait_write()
+  outb(0x64 to u16, 0xA8 to u8)
+  ps2_wait_write()
+  outb(0x64 to u16, 0x20 to u8)
+  ps2_wait_read()
+  status = inb(0x60 to u16) | (2 to u8)
+  ps2_wait_write()
+  outb(0x64 to u16, 0x60 to u8)
+  ps2_wait_write()
+  outb(0x60 to u16, status)
+  ps2_mouse_write(0xF6 to u8)
+  ps2_wait_read()
+  inb(0x60 to u16)
+  ps2_mouse_write(0xF4 to u8)
+  ps2_wait_read()
+  inb(0x60 to u16)
+
+@noalloc
+@export("hw_irq12_mouse")
+hw_irq12_mouse() -> void:
+  b = inb(0x60 to u16)
+  if g_mouse_cycle == 0 and (b & (0x08 to u8)) == (0 to u8):
+    outb(0xA0 to u16, 0x20 to u8)
+    outb(0x20 to u16, 0x20 to u8)
+    return
+  g_mouse_pkt[g_mouse_cycle] = b to i8
+  g_mouse_cycle = g_mouse_cycle + 1
+  if g_mouse_cycle == 3:
+    g_mouse_cycle = 0
+    flags = g_mouse_pkt[0] to u8
+    if (flags & (0xC0 to u8)) == (0 to u8):
+      unsafe:
+        var nx = addr_of(g_mouse_x).volatile_read() + (g_mouse_pkt[1] to int)
+        var ny = addr_of(g_mouse_y).volatile_read() - (g_mouse_pkt[2] to int)
+        fw = fb.fb_width()
+        fh = fb.fb_height()
+        if nx < 0: nx = 0
+        if ny < 0: ny = 0
+        if nx >= fw: nx = fw - 1
+        if ny >= fh: ny = fh - 1
+        addr_of(g_mouse_x).volatile_write(nx)
+        addr_of(g_mouse_y).volatile_write(ny)
+        addr_of(g_mouse_left).volatile_write((flags & (0x01 to u8)) != (0 to u8))
+  outb(0xA0 to u16, 0x20 to u8)
+  outb(0x20 to u16, 0x20 to u8)
+
+@noalloc
+public hw_input_frame_update() -> void:
+  unsafe:
+    cur = addr_of(g_mouse_left).volatile_read()
+    g_mouse_clicked = (not g_prev_mouse_left) and cur
+    g_prev_mouse_left = cur
+
+@noalloc
+public hw_mouse_x() -> int:
+  unsafe:
+    return addr_of(g_mouse_x).volatile_read()
+
+@noalloc
+public hw_mouse_y() -> int:
+  unsafe:
+    return addr_of(g_mouse_y).volatile_read()
+
+@noalloc
+public hw_mouse_left() -> bool:
+  unsafe:
+    return addr_of(g_mouse_left).volatile_read()
+
+@noalloc
+public hw_mouse_clicked() -> bool = g_mouse_clicked
+
+# =========================================================================
+# Preemptive Round-Robin x86_64 Task Scheduler (100 Hz PIT Hardware IRQ0)
+# =========================================================================
+
+const MAX_TASKS = 12
+const TASK_STACK_BYTES = 16384
+
+value class TaskCB:
+  tid: int = 0
+  name: [u8; 24] = [0 to u8; 24]
+  state: int = 0
+  rsp: u64 = 0 to u64
+  ticks_total: int = 0
+  ticks_window: int = 0
+  cpu_tenths: int = 0
+  priority: int = 0
+
+static var g_tasks: [TaskCB; MAX_TASKS] = [TaskCB(); MAX_TASKS]
+@align(16)
+static var g_task_stacks: [[u8; TASK_STACK_BYTES]; MAX_TASKS] = [[0 to u8; TASK_STACK_BYTES]; MAX_TASKS]
+static var g_task_count: int = 0
+static var g_cur_task: int = 0
+static var g_next_tid: int = 1
+static var g_total_ticks: int = 0
+static var g_ctx_switches: int = 0
+static var g_sched_ready: bool = false
+
+@noalloc
+public hw_sched_init() -> void:
+  g_task_count = 1
+  g_cur_task = 0
+  g_next_tid = 2
+  g_tasks[0].tid = 1
+  unsafe:
+    kstrcpy_n(g_tasks[0].name.asPtr(), "compositor".asCStr(), 24)
+  g_tasks[0].state = 2
+  g_tasks[0].rsp = 0 to u64
+  g_tasks[0].ticks_total = 0
+  g_tasks[0].ticks_window = 0
+  g_tasks[0].cpu_tenths = 250
+  g_tasks[0].priority = 10
+  unsafe:
+    addr_of(g_sched_ready).volatile_write(true)
+
+@noalloc
+sched_spawn_internal(name: Ptr<u8>, entry_addr: u64, priority: int) -> int:
+  cli_hw()
+  var slot = -1
+  var i = 1
+  while i < MAX_TASKS:
+    if i >= g_task_count or g_tasks[i].state == 0:
+      slot = i
+      break
+    i = i + 1
+  if slot < 0:
+    sti_hw()
+    return -1
+  if slot >= g_task_count:
+    g_task_count = slot + 1
+
+  unsafe:
+    base_ptr = g_task_stacks[slot].asPtr() to u64
+    stack_top: u64 = (base_ptr + (TASK_STACK_BYTES to u64)) & (~(15 to u64))
+    # Build hardware iretq frame (5 qwords) + 15 zeroed GPRs matching PUSH_ALL_GPRS
+    sp_top = (stack_top to usize) to Ptr<u64>
+    sp_top.offset(-1).write(0x10 to u64)     # SS
+    sp_top.offset(-2).write(stack_top)       # RSP
+    sp_top.offset(-3).write(0x202 to u64)    # RFLAGS (IF=1)
+    sp_top.offset(-4).write(0x08 to u64)     # CS
+    sp_top.offset(-5).write(entry_addr)      # RIP
+    var r = 6
+    while r <= 20:
+      sp_top.offset(-r).write(0 to u64)
+      r = r + 1
+
+    tid = g_next_tid
+    g_next_tid = g_next_tid + 1
+    g_tasks[slot].tid = tid
+    kstrcpy_n(g_tasks[slot].name.asPtr(), name, 24)
+    g_tasks[slot].state = 1
+    g_tasks[slot].rsp = stack_top - (160 to u64)
+    g_tasks[slot].ticks_total = 0
+    g_tasks[slot].ticks_window = 0
+    g_tasks[slot].cpu_tenths = 0
+    g_tasks[slot].priority = priority
+
+    if addr_of(g_sched_ready).volatile_read():
+      sti_hw()
+    return tid
+
+@noalloc
+public hw_sched_spawn_worker(kind: int, priority: int) -> int:
+  unsafe:
+    if kind == 1: return sched_spawn_internal("quds_primes".asCStr(), fn_ptr(quds_worker_primes) to u64, priority)
+    if kind == 2: return sched_spawn_internal("quds_wave".asCStr(), fn_ptr(quds_worker_heartbeat) to u64, priority)
+    if kind == 3: return sched_spawn_internal("quds_monitor".asCStr(), fn_ptr(quds_worker_monitor) to u64, priority)
+    if kind == 4: return sched_spawn_internal("quds_idle".asCStr(), fn_ptr(quds_worker_idle) to u64, priority)
+    return sched_spawn_internal("quds_worker".asCStr(), fn_ptr(quds_worker_extra) to u64, priority)
+
+@noalloc
+public hw_sched_kill(tid: int) -> bool:
+  if tid <= 1:
+    return false
+  cli_hw()
+  var ok = false
+  var i = 1
+  while i < g_task_count:
+    if g_tasks[i].state != 0 and g_tasks[i].tid == tid:
+      g_tasks[i].state = 0
+      g_tasks[i].cpu_tenths = 0
+      ok = true
+      break
+    i = i + 1
+  sti_hw()
+  return ok
+
+@noalloc
+public hw_sched_yield_hlt() -> void:
+  hlt_hw()
+
+@noalloc
+@export("sched_on_timer_tick")
+sched_on_timer_tick(current_rsp: u64) -> u64:
+  unsafe:
+    ticks = addr_of(g_total_ticks).volatile_read() + 1
+    addr_of(g_total_ticks).volatile_write(ticks)
+    outb(0x20 to u16, 0x20 to u8)
+
+    if not addr_of(g_sched_ready).volatile_read() or g_task_count <= 1:
+      return current_rsp
+
+    g_tasks[g_cur_task].rsp = current_rsp
+    g_tasks[g_cur_task].ticks_total = g_tasks[g_cur_task].ticks_total + 1
+    g_tasks[g_cur_task].ticks_window = g_tasks[g_cur_task].ticks_window + 1
+    if g_tasks[g_cur_task].state == 2:
+      g_tasks[g_cur_task].state = 1
+
+    if (ticks % 100) == 0:
+      var i = 0
+      while i < g_task_count:
+        g_tasks[i].cpu_tenths = g_tasks[i].ticks_window * 10
+        g_tasks[i].ticks_window = 0
+        i = i + 1
+
+    var next = g_cur_task
+    var tstep = 1
+    while tstep <= g_task_count:
+      cand = (g_cur_task + tstep) % g_task_count
+      if g_tasks[cand].state == 1:
+        next = cand
+        break
+      tstep = tstep + 1
+
+    if next != g_cur_task:
+      g_cur_task = next
+      sw = addr_of(g_ctx_switches).volatile_read() + 1
+      addr_of(g_ctx_switches).volatile_write(sw)
+    g_tasks[g_cur_task].state = 2
+    return g_tasks[g_cur_task].rsp
+
+@noalloc
+public hw_sched_ticks() -> int:
+  unsafe:
+    return addr_of(g_total_ticks).volatile_read()
+
+@noalloc
+public hw_sched_switches() -> int:
+  unsafe:
+    return addr_of(g_ctx_switches).volatile_read()
+
+@noalloc
+public hw_sched_task_count() -> int = g_task_count
+
+@noalloc
+public hw_sched_active_count() -> int:
+  var c = 0
+  var i = 0
+  while i < g_task_count:
+    if g_tasks[i].state != 0:
+      c = c + 1
+    i = i + 1
+  return c
+
+@noalloc
+public hw_sched_task_tid(i: int) -> int = if i >= 0 and i < g_task_count: g_tasks[i].tid else: 0
+
+@noalloc
+public hw_sched_task_state(i: int) -> int = if i >= 0 and i < g_task_count: g_tasks[i].state else: 0
+
+@noalloc
+public hw_sched_task_ticks(i: int) -> int = if i >= 0 and i < g_task_count: g_tasks[i].ticks_total else: 0
+
+@noalloc
+public hw_sched_task_cpu_tenths(i: int) -> int = if i >= 0 and i < g_task_count: g_tasks[i].cpu_tenths else: 0
+
+@noalloc
+public hw_sched_task_prio(i: int) -> int = if i >= 0 and i < g_task_count: g_tasks[i].priority else: 0
+
+@noalloc
+public hw_sched_task_stack_kb(i: int) -> int = TASK_STACK_BYTES / 1024
+
+# =========================================================================
+# Shared Lock-Free Worker Telemetry Channels (Volatile)
+# =========================================================================
+
+static var g_prime_count: int = 0
+static var g_last_prime: int = 2
+static var g_wave: [int; 64] = [0; 64]
+static var g_monitor_cycles: int = 0
+static var g_extra_work: int = 0
+
+@noalloc
+public hw_set_prime_stats(count: int, last_prime: int) -> void:
+  unsafe:
+    addr_of(g_prime_count).volatile_write(count)
+    addr_of(g_last_prime).volatile_write(last_prime)
+
+@noalloc
+public hw_prime_count() -> int:
+  unsafe:
+    return addr_of(g_prime_count).volatile_read()
+
+@noalloc
+public hw_last_prime() -> int:
+  unsafe:
+    return addr_of(g_last_prime).volatile_read()
+
+@noalloc
+public hw_wave_set(idx: int, val: int) -> void:
+  if idx >= 0 and idx < 64:
+    unsafe:
+      g_wave.asPtr().offset(idx).volatile_write(val)
+
+@noalloc
+public hw_wave_get(idx: int) -> int:
+  if idx >= 0 and idx < 64:
+    unsafe:
+      return g_wave.asPtr().offset(idx).volatile_read()
+  return 0
+
+@noalloc
+public hw_monitor_tick(cycles: int, checksum: int) -> void:
+  checksum
+  unsafe:
+    addr_of(g_monitor_cycles).volatile_write(cycles)
+
+@noalloc
+public hw_monitor_cycles() -> int:
+  unsafe:
+    return addr_of(g_monitor_cycles).volatile_read()
+
+@noalloc
+public hw_extra_work_inc() -> int:
+  unsafe:
+    v = addr_of(g_extra_work).volatile_read() + 1
+    addr_of(g_extra_work).volatile_write(v)
+    return v
+
+@noalloc
+public hw_extra_work_count() -> int:
+  unsafe:
+    return addr_of(g_extra_work).volatile_read()
+
+# =========================================================================
+# Platform Initialization & Hardware Getters
+# =========================================================================
+
+@noalloc
+public hw_init_platform(mb2_magic: u64, mb2_info_addr: u64) -> void:
+  serial_init()
+  hw_serial_str("\r\n=====================================================\r\n")
+  hw_serial_str("  QudsOS 0.2 (100% Pure Quds x86_64 — Zero C Files!)\r\n")
+  hw_serial_str("=====================================================\r\n")
+
+  detect_cpu_brand()
+  parse_multiboot2(mb2_magic, mb2_info_addr)
+
+  unsafe:
+    hw_serial_str("[BOOT] CPU: ")
+    serial_puts_ptr(g_cpu_brand.asPtr())
+    hw_serial_nl()
+    hw_serial_str("[BOOT] Loader: ")
+    serial_puts_ptr(g_boot_name.asPtr())
+    hw_serial_nl()
+    hw_serial_str("[BOOT] Framebuffer: ")
+    hw_serial_i64(fb.fb_width())
+    hw_serial_str("x")
+    hw_serial_i64(fb.fb_height())
+    hw_serial_str("x")
+    hw_serial_i64(fb.fb_bpp())
+    hw_serial_str(" @ ")
+    var hbuf: [u8; 32] = [0 to u8; 32]
+    kfmt_hex(hbuf.asPtr(), fb.fb_phys_addr() to u64)
+    serial_puts_ptr(hbuf.asPtr())
+    hw_serial_nl()
+    hw_serial_str("[BOOT] Usable RAM: ")
+    hw_serial_i64(g_ram_usable_mb)
+    hw_serial_str(" MB\r\n")
+    var m = 0
+    while m < g_app_mod_count:
+      hw_serial_str("[FS] External app binary: /apps/")
+      serial_puts_ptr(g_app_mods[m].name.asPtr())
+      hw_serial_str(" (")
+      hw_serial_i64(g_app_mods[m].size_bytes to int)
+      hw_serial_str(" bytes)\r\n")
+      m = m + 1
+
+    # Populate 256-gate x86_64 IDT
+    exc_addr = fn_ptr(exc_default_stub) to u64
+    sp_m_addr = fn_ptr(irq_master_spurious) to u64
+    sp_s_addr = fn_ptr(irq_slave_spurious) to u64
+    for i in 0..<32:
+      idt_set_gate(i, exc_addr)
+    for i in 32..<40:
+      idt_set_gate(i, sp_m_addr)
+    for i in 40..<48:
+      idt_set_gate(i, sp_s_addr)
+    for i in 48..<256:
+      idt_set_gate(i, exc_addr)
+
+    idt_set_gate(32, fn_ptr(irq0_stub) to u64)
+    idt_set_gate(33, fn_ptr(irq1_stub) to u64)
+    idt_set_gate(44, fn_ptr(irq12_stub) to u64)
+    idt_set_gate(0x80, fn_ptr(syscall80_stub) to u64)
+
+    var idtr = IdtPtr(limit: ((256 * 16 - 1) to u16), base: (g_idt.asPtr() to u64))
+    lidt_hw(addr_of(idtr) to Ptr<void>)
+
+  pic_remap()
+  pit_init_100hz()
+  ps2_mouse_init()
+
+  if fat.ata_fat32_init():
+    unsafe:
+      hw_serial_str("[ATA/FAT32] Mounted '")
+      serial_puts_ptr(fat.fat32_volume_label_ptr())
+      hw_serial_str("' (")
+      hw_serial_i64(fat.ata_disk_size_mb())
+      hw_serial_str(" MB, ")
+      serial_puts_ptr(fat.ata_disk_model_ptr())
+      hw_serial_str(")\r\n")
+  else:
+    hw_serial_str("[VFS] No FAT32 ATA disk detected; using RamFS fallback\r\n")
+
+  hw_sched_init()
+  hw_shell_init()
+
+@noalloc
+public hw_enable_interrupts() -> void:
+  sti_hw()
+
+@noalloc
+public hw_disable_interrupts() -> void:
+  cli_hw()
+
+@noalloc
+public hw_halt_once() -> void:
+  hlt_hw()
+
+@noalloc
+public hw_reboot() -> void:
+  cli_hw()
+  outb(0x64 to u16, 0xFE to u8)
+  while true:
+    hlt_hw()
+
+@noalloc
+public hw_ram_total_mb() -> int = g_ram_total_mb
+
+@noalloc
+public hw_ram_usable_mb() -> int = g_ram_usable_mb
+
+@noalloc
+public hw_pmm_total_frames() -> int = g_pmm_total
+
+@noalloc
+public hw_pmm_used_frames() -> int = g_pmm_used
+
+@noalloc
+public hw_pmm_free_frames() -> int = if g_pmm_total > g_pmm_used: (g_pmm_total - g_pmm_used) else: 0
+
+@noalloc
+public hw_kernel_start_addr() -> int:
+  unsafe:
+    return fn_ptr(_kernel_start) to int
+
+@noalloc
+public hw_kernel_end_addr() -> int:
+  unsafe:
+    return fn_ptr(_kernel_end) to int
+
+@noalloc
+public hw_kernel_size_kb() -> int:
+  unsafe:
+    s = fn_ptr(_kernel_start) to u64
+    e = fn_ptr(_kernel_end) to u64
+    return (((e - s) + (1023 to u64)) / (1024 to u64)) to int
+
+# =========================================================================
+# Zero-Allocation Text Renderers
+# =========================================================================
+
+@noalloc
+public hw_text(x: int, y: int, s: String, rgb: int, scale: int) -> void:
+  unsafe:
+    fb.fb_draw_cstr_n(x, y, s.asCStr(), s.byteLength, rgb, scale, false)
+
+@noalloc
+public hw_text_bold(x: int, y: int, s: String, rgb: int, scale: int) -> void:
+  unsafe:
+    fb.fb_draw_cstr_n(x, y, s.asCStr(), s.byteLength, rgb, scale, true)
+
+@noalloc
+public hw_text_i64(x: int, y: int, val: int, rgb: int, scale: int) -> void:
+  var buf: [u8; 32] = [0 to u8; 32]
+  unsafe:
+    n = kfmt_i64(buf.asPtr(), val)
+    fb.fb_draw_cstr_n(x, y, buf.asPtr(), n, rgb, scale, false)
+
+@noalloc
+public hw_text_hex(x: int, y: int, val: int, rgb: int, scale: int) -> void:
+  var buf: [u8; 32] = [0 to u8; 32]
+  unsafe:
+    n = kfmt_hex(buf.asPtr(), val to u64)
+    fb.fb_draw_cstr_n(x, y, buf.asPtr(), n, rgb, scale, false)
+
+@noalloc
+public hw_text_pct(x: int, y: int, tenths_in: int, rgb: int, scale: int) -> void:
+  var tenths = tenths_in
+  if tenths < 0: tenths = 0
+  var buf: [u8; 24] = [0 to u8; 24]
+  unsafe:
+    var n = kfmt_i64(buf.asPtr(), tenths / 10)
+    buf[n] = 46 to u8
+    n = n + 1
+    buf[n] = (48 + (tenths % 10)) to u8
+    n = n + 1
+    buf[n] = 37 to u8
+    n = n + 1
+    buf[n] = 0 to u8
+    fb.fb_draw_cstr_n(x, y, buf.asPtr(), n, rgb, scale, false)
+
+@noalloc
+public hw_text_uptime(x: int, y: int, ticks: int, rgb: int, scale: int) -> void:
+  sec = ticks / 100
+  h = sec / 3600
+  m = (sec % 3600) / 60
+  s = sec % 60
+  var buf: [u8; 16] = [0 to u8; 16]
+  buf[0] = (48 + ((h / 10) % 10)) to u8
+  buf[1] = (48 + (h % 10)) to u8
+  buf[2] = 58 to u8
+  buf[3] = (48 + (m / 10)) to u8
+  buf[4] = (48 + (m % 10)) to u8
+  buf[5] = 58 to u8
+  buf[6] = (48 + (s / 10)) to u8
+  buf[7] = (48 + (s % 10)) to u8
+  buf[8] = 0 to u8
+  unsafe:
+    fb.fb_draw_cstr_n(x, y, buf.asPtr(), 8, rgb, scale, true)
+
+@noalloc
+public hw_text_task_name(x: int, y: int, task_idx: int, rgb: int, scale: int) -> void:
+  if task_idx < 0 or task_idx >= g_task_count:
+    return
+  unsafe:
+    p = g_tasks[task_idx].name.asPtr()
+    fb.fb_draw_cstr_n(x, y, p, kstrlen(p), rgb, scale, false)
+
+@noalloc
+public hw_text_cpu_brand(x: int, y: int, rgb: int, scale: int) -> void:
+  unsafe:
+    p = g_cpu_brand.asPtr()
+    fb.fb_draw_cstr_n(x, y, p, kstrlen(p), rgb, scale, false)
+
+@noalloc
+public hw_text_boot_name(x: int, y: int, rgb: int, scale: int) -> void:
+  unsafe:
+    p = g_boot_name.asPtr()
+    fb.fb_draw_cstr_n(x, y, p, kstrlen(p), rgb, scale, false)
+
+# =========================================================================
+# Virtual File System (Persistent FAT32 + RamFS Fallback)
+# =========================================================================
+
+const VFS_MAX_FILES = 8
+const VFS_MAX_BYTES = 4096
+
+value class VfsFile:
+  path: [u8; 48] = [0 to u8; 48]
+  data: [u8; 4096] = [0 to u8; 4096]
+  len: int = 0
+  used: bool = false
+
+static var g_vfs: [VfsFile; VFS_MAX_FILES] = [VfsFile(); VFS_MAX_FILES]
+static var g_vfs_inited: bool = false
+
+@noalloc
+vfs_seed_if_needed() -> void:
+  if g_vfs_inited:
+    return
+  g_vfs_inited = true
+  for i in 0..<VFS_MAX_FILES:
+    g_vfs[i].used = false
+
+  seed = "Welcome to Quds Notepad!\nRunning as a SEPARATE 100% Pure-Quds ELF64 (/apps/notepad.elf)\nStorage: Pure-Quds ATA PIO + Persistent FAT32 Hard Disk!\nKernel + Drivers + App: ZERO C files, real int 0x80 syscalls!\n"
+
+  unsafe:
+    if fat.ata_fat32_mounted():
+      var probe: [u8; 16] = [0 to u8; 16]
+      if fat.fat32_read_file("/home/notes.txt".asCStr(), probe.asPtr(), 16) < 0:
+        fat.fat32_write_file("/home/notes.txt".asCStr(), seed.asCStr(), seed.byteLength)
+        hw_serial_str("[ATA/FAT32] Seeded initial /NOTES.TXT on persistent disk\r\n")
+      else:
+        hw_serial_str("[ATA/FAT32] Found existing persistent /NOTES.TXT on disk!\r\n")
+      return
+
+    g_vfs[0].used = true
+    kstrcpy_n(g_vfs[0].path.asPtr(), "/home/notes.txt".asCStr(), 48)
+    kstrcpy_n(g_vfs[0].data.asPtr(), seed.asCStr(), VFS_MAX_BYTES)
+    g_vfs[0].len = kstrlen(g_vfs[0].data.asPtr())
+
+@noalloc
+vfs_write(path: Ptr<u8>, data: Ptr<u8>, len_in: int) -> int:
+  vfs_seed_if_needed()
+  unsafe:
+    if path == null or path.read() == (0 to u8) or len_in < 0:
+      return -1
+    if fat.ata_fat32_mounted():
+      return fat.fat32_write_file(path, data, len_in)
+    var len = len_in
+    if len >= VFS_MAX_BYTES:
+      len = VFS_MAX_BYTES - 1
+    var slot = -1
+    for i in 0..<VFS_MAX_FILES:
+      if g_vfs[i].used and kstreq(g_vfs[i].path.asPtr(), path):
+        slot = i
+        break
+    if slot < 0:
+      for i in 0..<VFS_MAX_FILES:
+        if not g_vfs[i].used:
+          slot = i
+          break
+    if slot < 0:
+      return -1
+    g_vfs[slot].used = true
+    kstrcpy_n(g_vfs[slot].path.asPtr(), path, 48)
+    var i = 0
+    while i < len:
+      g_vfs[slot].data[i] = data.offset(i).read()
+      i = i + 1
+    g_vfs[slot].data[len] = 0 to u8
+    g_vfs[slot].len = len
+    return len
+
+@noalloc
+vfs_read(path: Ptr<u8>, out: Ptr<u8>, max_len: int) -> int:
+  vfs_seed_if_needed()
+  if path == null or out == null or max_len <= 0:
+    return -1
+  if fat.ata_fat32_mounted():
+    return fat.fat32_read_file(path, out, max_len)
+  unsafe:
+    for i in 0..<VFS_MAX_FILES:
+      if g_vfs[i].used and kstreq(g_vfs[i].path.asPtr(), path):
+        var n = g_vfs[i].len
+        if n >= max_len: n = max_len - 1
+        var j = 0
+        while j < n:
+          out.offset(j).write(g_vfs[i].data[j])
+          j = j + 1
+        out.offset(n).write(0 to u8)
+        return n
+  return -1
+
+@noalloc
+public hw_disk_mounted() -> bool = fat.ata_fat32_mounted()
+
+@noalloc
+public hw_disk_size_mb() -> int = fat.ata_disk_size_mb()
+
+@noalloc
+sh_append(dst: Ptr<u8>, max_len: int, src: Ptr<u8>) -> void:
+  if dst == null or src == null:
+    return
+  var n = kstrlen(dst)
+  var i = 0
+  unsafe:
+    while n + 1 < max_len:
+      c = src.offset(i).read()
+      if c == (0 to u8):
+        break
+      dst.offset(n).write(c)
+      n = n + 1
+      i = i + 1
+    dst.offset(n).write(0 to u8)
+
+@noalloc
+public hw_text_disk_info(x: int, y: int, rgb: int, scale: int) -> void:
+  var buf: [u8; 72] = [0 to u8; 72]
+  unsafe:
+    if fat.ata_fat32_mounted():
+      var num: [u8; 24] = [0 to u8; 24]
+      kfmt_i64(num.asPtr(), fat.ata_disk_size_mb())
+      sh_append(buf.asPtr(), 72, "FAT32 '".asCStr())
+      sh_append(buf.asPtr(), 72, fat.fat32_volume_label_ptr())
+      sh_append(buf.asPtr(), 72, "' (".asCStr())
+      sh_append(buf.asPtr(), 72, num.asPtr())
+      sh_append(buf.asPtr(), 72, " MB Pure-Quds ATA)".asCStr())
+    else:
+      kstrcpy_n(buf.asPtr(), "RamFS (No ATA Disk)".asCStr(), 72)
+    fb.fb_draw_cstr_n(x, y, buf.asPtr(), kstrlen(buf.asPtr()), rgb, scale, false)
+
+# =========================================================================
+# External Standalone App Managed Window Canvas + Focused Input Routing
+# =========================================================================
+
+const APP_WIN_MAX_W = 540
+const APP_WIN_MAX_H = 400
+const APP_CANVAS_PIXELS = 216000
+const APP_KEY_Q_SZ = 64
+
+value class AppWindow:
+  active: bool = false
+  focused: bool = false
+  x: int = 0
+  y: int = 0
+  w: int = 0
+  h: int = 0
+  accent: u32 = 0 to u32
+  title: [u8; 64] = [0 to u8; 64]
+  owner_tid: int = 0
+  rel_mx: int = 0
+  rel_my: int = 0
+  pending_click: bool = false
+  key_q: [int; 64] = [0; 64]
+  key_head: int = 0
+  key_tail: int = 0
+
+static var g_app_win: AppWindow = AppWindow()
+static var g_app_canvas: [u32; APP_CANVAS_PIXELS] = [0 to u32; APP_CANVAS_PIXELS]
+
+@noalloc
+app_win_push_key(k: int) -> void:
+  next = (g_app_win.key_tail + 1) % APP_KEY_Q_SZ
+  if next != g_app_win.key_head:
+    g_app_win.key_q[g_app_win.key_tail] = k
+    g_app_win.key_tail = next
+
+@noalloc
+app_win_pop_key() -> int:
+  if g_app_win.key_head == g_app_win.key_tail:
+    return 0
+  k = g_app_win.key_q[g_app_win.key_head]
+  g_app_win.key_head = (g_app_win.key_head + 1) % APP_KEY_Q_SZ
+  return k
+
+@noalloc
+app_canvas_rect(x: int, y: int, w: int, h: int, c: u32) -> void:
+  if not g_app_win.active or w <= 0 or h <= 0:
+    return
+  x0 = if x < 0: 0 else: x
+  y0 = if y < 0: 0 else: y
+  x1 = if x + w > g_app_win.w: g_app_win.w else: (x + w)
+  y1 = if y + h > g_app_win.h: g_app_win.h else: (y + h)
+  if x0 >= x1 or y0 >= y1:
+    return
+  unsafe:
+    cv = g_app_canvas.asPtr()
+    var yy = y0
+    while yy < y1:
+      row = cv.offset(yy * g_app_win.w)
+      var xx = x0
+      while xx < x1:
+        row.offset(xx).write(c)
+        xx = xx + 1
+      yy = yy + 1
+
+@noalloc
+public hw_app_win_visible() -> bool = g_app_win.active
+
+@noalloc
+public hw_app_win_focused() -> bool = g_app_win.active and g_app_win.focused
+
+@noalloc
+public hw_app_win_set_focus(focused: bool) -> void:
+  if g_app_win.active:
+    g_app_win.focused = focused
+
+@noalloc
+public hw_route_key(key: int) -> void:
+  if key == 0:
+    return
+  if key == 27 and g_app_win.active:
+    g_app_win.focused = not g_app_win.focused
+    return
+  if g_app_win.active and g_app_win.focused:
+    app_win_push_key(key)
+  else:
+    hw_shell_on_key(key)
+
+@noalloc
+public hw_app_win_composite(mx: int, my: int, clicked: bool) -> void:
+  if not g_app_win.active:
+    return
+  x = g_app_win.x
+  y = g_app_win.y
+  w = g_app_win.w
+  h = g_app_win.h
+  total_h = h + 30
+
+  if clicked:
+    if mx >= x and mx < x + w and my >= y and my < y + total_h:
+      if mx >= x + w - 26 and mx < x + w - 6 and my >= y + 5 and my < y + 25:
+        tid = g_app_win.owner_tid
+        g_app_win.active = false
+        g_app_win.focused = false
+        if tid > 1:
+          hw_sched_kill(tid)
+        return
+      g_app_win.focused = true
+      if my >= y + 30:
+        g_app_win.rel_mx = mx - x
+        g_app_win.rel_my = my - (y + 30)
+        g_app_win.pending_click = true
+    else:
+      g_app_win.focused = false
+  else if mx >= x and mx < x + w and my >= y + 30 and my < y + total_h:
+    g_app_win.rel_mx = mx - x
+    g_app_win.rel_my = my - (y + 30)
+
+  fb.fb_rrect_a(x + 6, y + 8, w, total_h, 8, 0x000000, 140)
+  fb.fb_rrect(x, y, w, total_h, 8, 0x1A1E28)
+  tcol = if g_app_win.focused: 0x243145 else: 0x202633
+  fb.fb_rrect(x, y, w, 30, 8, tcol)
+  fb.fb_rect(x, y + 22, w, 8, tcol)
+  fb.fb_rect(x + 1, y + 29, w - 2, 1, 0x354359)
+  fb.fb_rrect(x + 10, y + 8, 4, 14, 2, g_app_win.accent to int)
+  unsafe:
+    tp = g_app_win.title.asPtr()
+    fb.fb_draw_cstr_n(x + 22, y + 7, tp, kstrlen(tp), 0xF4F7FC, 1, true)
+    fb.fb_circle_a(x + w - 16, y + 15, 6, 0xC9454E, 255)
+    fb.fb_draw_cstr_n(x + w - 19, y + 8, "x".asCStr(), 1, 0xFFFFFF, 0, true)
+
+    cy0 = y + 30
+    fw = fb.fb_width()
+    fh = fb.fb_height()
+    bb = fb.fb_backbuf_ptr()
+    cv = g_app_canvas.asPtr()
+    var yy = 0
+    while yy < h:
+      dy = cy0 + yy
+      if dy >= 0 and dy < fh:
+        src = cv.offset(yy * w)
+        dst = bb.offset(dy * fw)
+        var xx = 0
+        while xx < w:
+          dx = x + xx
+          if dx >= 0 and dx < fw:
+            dst.offset(dx).write(src.offset(xx).read())
+          xx = xx + 1
+      yy = yy + 1
+
+  bcol = if g_app_win.focused: (g_app_win.accent to int) else: 0x3A4558
+  fb.fb_rrect_outline(x, y, w, total_h, 8, bcol)
+
+# =========================================================================
+# Real ELF64 Executable Loader (/apps/<name>.elf -> 0x00800000 -> Task)
+# =========================================================================
+
+@packed
+value class Elf64Ehdr:
+  e_ident: [u8; 16] = [0 to u8; 16]
+  e_type: u16 = 0 to u16
+  e_machine: u16 = 0 to u16
+  e_version: u32 = 0 to u32
+  e_entry: u64 = 0 to u64
+  e_phoff: u64 = 0 to u64
+  e_shoff: u64 = 0 to u64
+  e_flags: u32 = 0 to u32
+  e_ehsize: u16 = 0 to u16
+  e_phentsize: u16 = 0 to u16
+  e_phnum: u16 = 0 to u16
+  e_shentsize: u16 = 0 to u16
+  e_shnum: u16 = 0 to u16
+  e_shstrndx: u16 = 0 to u16
+
+@packed
+value class Elf64Phdr:
+  p_type: u32 = 0 to u32
+  p_flags: u32 = 0 to u32
+  p_offset: u64 = 0 to u64
+  p_vaddr: u64 = 0 to u64
+  p_paddr: u64 = 0 to u64
+  p_filesz: u64 = 0 to u64
+  p_memsz: u64 = 0 to u64
+  p_align: u64 = 0 to u64
+
+@noalloc
+elf64_exec_cstr(name: Ptr<u8>) -> int:
+  vfs_seed_if_needed()
+  unsafe:
+    if name == null or name.read() == (0 to u8):
+      return -1
+    var clean = name
+    if kstartswith(clean, "/apps/".asCStr()):
+      clean = clean.offset(6)
+
+    var mod_idx = -1
+    var i = 0
+    while i < g_app_mod_count:
+      if kstreq(g_app_mods[i].name.asPtr(), clean) or (kstreq(clean, "notepad".asCStr()) and kstreq(g_app_mods[i].name.asPtr(), "notepad.elf".asCStr())):
+        mod_idx = i
+        break
+      i = i + 1
+    if mod_idx < 0 or g_app_mods[mod_idx].size_bytes < (64 to u64):
+      return -2
+
+    mod_start = g_app_mods[mod_idx].start_addr
+    mod_size = g_app_mods[mod_idx].size_bytes
+    img = (mod_start to usize) to Ptr<u8>
+    eh = (img to Ptr<Elf64Ehdr>).read()
+    if eh.e_ident[0] != (0x7F to u8) or eh.e_ident[1] != (69 to u8) or eh.e_ident[2] != (76 to u8) or eh.e_ident[3] != (70 to u8) or eh.e_ident[4] != (2 to u8) or eh.e_machine != (62 to u16):
+      return -3
+
+    if g_app_win.active and g_app_win.owner_tid > 1:
+      hw_sched_kill(g_app_win.owner_tid)
+      g_app_win.active = false
+
+    cli_hw()
+    var pi = 0
+    while pi < (eh.e_phnum to int):
+      off: u64 = eh.e_phoff + ((pi to u64) * (eh.e_phentsize to u64))
+      if off + (56 to u64) > mod_size:
+        break
+      ph = ((img.offset(off to int)) to Ptr<Elf64Phdr>).read()
+      if ph.p_type == (1 to u32):
+        if ph.p_vaddr < (0x00800000 to u64) or (ph.p_vaddr + ph.p_memsz) > (0x00900000 to u64):
+          sti_hw()
+          return -4
+        dst = (ph.p_vaddr to usize) to Ptr<u8>
+        src = img.offset(ph.p_offset to int)
+        var b: u64 = 0 to u64
+        while b < ph.p_filesz and (ph.p_offset + b) < mod_size:
+          dst.offset(b to int).write(src.offset(b to int).read())
+          b = b + (1 to u64)
+        var zb: u64 = ph.p_filesz
+        while zb < ph.p_memsz:
+          dst.offset(zb to int).write(0 to u8)
+          zb = zb + (1 to u64)
+      pi = pi + 1
+
+    tid = sched_spawn_internal(g_app_mods[mod_idx].name.asPtr(), eh.e_entry, 7)
+    hw_serial_str("[ELF64] Loaded /apps/")
+    serial_puts_ptr(g_app_mods[mod_idx].name.asPtr())
+    hw_serial_str(" (")
+    hw_serial_i64(mod_size to int)
+    hw_serial_str(" B) entry=")
+    var hb: [u8; 32] = [0 to u8; 32]
+    kfmt_hex(hb.asPtr(), eh.e_entry)
+    serial_puts_ptr(hb.asPtr())
+    hw_serial_str(" -> TID ")
+    hw_serial_i64(tid)
+    hw_serial_nl()
+    return tid
+
+@noalloc
+public hw_exec_app(name: String) -> int:
+  unsafe:
+    return elf64_exec_cstr(name.asCStr())
+
+@noalloc
+public hw_app_module_count() -> int = g_app_mod_count
+
+# =========================================================================
+# External Application int $0x80 Syscall Dispatcher
+# =========================================================================
+
+@noalloc
+@export("hw_syscall_dispatch")
+hw_syscall_dispatch(regs: Ptr<u64>) -> u64:
+  unsafe:
+    num = regs.offset(14).read() to int
+    a1 = regs.offset(9).read() to int
+    a2 = regs.offset(10).read() to int
+    a3 = regs.offset(11).read() to int
+    a4 = regs.offset(5).read() to int
+    a5 = regs.offset(7).read() to int
+    a6 = regs.offset(6).read() to int
+
+    if num == 0:
+      tid = g_tasks[g_cur_task].tid
+      if g_app_win.active and g_app_win.owner_tid == tid:
+        g_app_win.active = false
+        g_app_win.focused = false
+      if g_cur_task > 0:
+        g_tasks[g_cur_task].state = 0
+      return 0 to u64
+
+    if num == 1:
+      return addr_of(g_total_ticks).volatile_read() to u64
+
+    if num == 2:
+      return g_tasks[g_cur_task].tid to u64
+
+    if num == 10:
+      title = (a1 to usize) to Ptr<u8>
+      var w = a4
+      var h = a5
+      if w < 120: w = 120
+      if w > APP_WIN_MAX_W: w = APP_WIN_MAX_W
+      if h < 80: h = 80
+      if h > APP_WIN_MAX_H: h = APP_WIN_MAX_H
+      g_app_win.active = true
+      g_app_win.focused = true
+      g_app_win.x = a2
+      g_app_win.y = a3
+      g_app_win.w = w
+      g_app_win.h = h
+      g_app_win.accent = (a6 & 0x00FFFFFF) to u32
+      g_app_win.owner_tid = g_tasks[g_cur_task].tid
+      g_app_win.key_head = 0
+      g_app_win.key_tail = 0
+      g_app_win.pending_click = false
+      if title != null:
+        kstrcpy_n(g_app_win.title.asPtr(), title, 64)
+      else:
+        kstrcpy_n(g_app_win.title.asPtr(), "External App".asCStr(), 64)
+      app_canvas_rect(0, 0, w, h, 0x161920 to u32)
+      return 1 to u64
+
+    if num == 11:
+      app_canvas_rect(0, 0, g_app_win.w, g_app_win.h, (a1 & 0x00FFFFFF) to u32)
+      return 0 to u64
+
+    if num == 12:
+      app_canvas_rect(a1, a2, a3, a4, (a5 & 0x00FFFFFF) to u32)
+      return 0 to u64
+
+    if num == 13:
+      if g_app_win.active:
+        s = (a3 to usize) to Ptr<u8>
+        bold = (a6 & 1) != 0
+        scale = (a6 >> 1) & 3
+        fb.fb_draw_canvas_text(g_app_canvas.asPtr(), g_app_win.w, g_app_win.h, a1, a2, s, a4, a5, scale, bold)
+      return 0 to u64
+
+    if num == 14:
+      return app_win_pop_key() to u64
+
+    if num == 15:
+      if not g_app_win.pending_click:
+        return 0 to u64
+      g_app_win.pending_click = false
+      ux: u64 = (g_app_win.rel_mx & 0xFFFF) to u64
+      uy: u64 = (g_app_win.rel_my & 0xFFFF) to u64
+      return ((1 to u64) << (32 to u64)) | (uy << (16 to u64)) | ux
+
+    if num == 16:
+      title = (a1 to usize) to Ptr<u8>
+      if title != null:
+        kstrcpy_n(g_app_win.title.asPtr(), title, 64)
+      return 0 to u64
+
+    if num == 17:
+      return if g_app_win.active and g_app_win.owner_tid == g_tasks[g_cur_task].tid: (1 to u64) else: (0 to u64)
+
+    if num == 20:
+      path = (a1 to usize) to Ptr<u8>
+      buf = (a2 to usize) to Ptr<u8>
+      wr = vfs_write(path, buf, a3)
+      hw_serial_str("[SYSCALL] SYS_FS_WRITE ")
+      serial_puts_ptr(path)
+      hw_serial_str(" (")
+      hw_serial_i64(wr)
+      hw_serial_str(" bytes)\r\n")
+      return wr to u64
+
+    if num == 21:
+      path = (a1 to usize) to Ptr<u8>
+      out = (a2 to usize) to Ptr<u8>
+      return vfs_read(path, out, a3) to u64
+
+    if num == 30:
+      s = (a1 to usize) to Ptr<u8>
+      var i = 0
+      while i < a2:
+        serial_putc(s.offset(i).read())
+        i = i + 1
+      return 0 to u64
+
+    return (-1) to u64
+
+# =========================================================================
+# Zero-Alloc Interactive Kernel Shell
+# =========================================================================
+
+const SH_LINES = 16
+const SH_COLS = 72
+
+static var g_sh_lines: [[u8; SH_COLS]; SH_LINES] = [[0 to u8; SH_COLS]; SH_LINES]
+static var g_sh_colors: [u32; SH_LINES] = [0 to u32; SH_LINES]
+static var g_sh_count: int = 0
+static var g_sh_input: [u8; SH_COLS] = [0 to u8; SH_COLS]
+static var g_sh_in_len: int = 0
+
+@noalloc
+sh_push_line(txt: Ptr<u8>, col: int) -> void:
+  unsafe:
+    if g_sh_count < SH_LINES:
+      kstrcpy_n(g_sh_lines[g_sh_count].asPtr(), txt, SH_COLS)
+      g_sh_colors[g_sh_count] = col to u32
+      g_sh_count = g_sh_count + 1
+    else:
+      var i = 0
+      while i < SH_LINES - 1:
+        kstrcpy_n(g_sh_lines[i].asPtr(), g_sh_lines[i + 1].asPtr(), SH_COLS)
+        g_sh_colors[i] = g_sh_colors[i + 1]
+        i = i + 1
+      kstrcpy_n(g_sh_lines[SH_LINES - 1].asPtr(), txt, SH_COLS)
+      g_sh_colors[SH_LINES - 1] = col to u32
+
+@noalloc
+sh_exec_cmd(cmd: Ptr<u8>) -> void:
+  vfs_seed_if_needed()
+  unsafe:
+    var line: [u8; SH_COLS] = [0 to u8; SH_COLS]
+    sh_append(line.asPtr(), SH_COLS, "quds@kernel:~$ ".asCStr())
+    sh_append(line.asPtr(), SH_COLS, cmd)
+    sh_push_line(line.asPtr(), 0x60CDFF)
+
+    if cmd.read() == (0 to u8):
+      return
+    if kstreq(cmd, "help".asCStr()):
+      sh_push_line("Commands: help, ls, run notepad.elf, cat /home/notes.txt, ps, mem, clear".asCStr(), 0xD4D4DC)
+    else if kstreq(cmd, "clear".asCStr()):
+      g_sh_count = 0
+    else if kstreq(cmd, "ls".asCStr()) or kstreq(cmd, "ls /apps".asCStr()) or kstreq(cmd, "ls /home".asCStr()):
+      var i = 0
+      while i < g_app_mod_count:
+        var b: [u8; SH_COLS] = [0 to u8; SH_COLS]
+        var num: [u8; 24] = [0 to u8; 24]
+        sh_append(b.asPtr(), SH_COLS, "  [ELF64] /apps/".asCStr())
+        sh_append(b.asPtr(), SH_COLS, g_app_mods[i].name.asPtr())
+        sh_append(b.asPtr(), SH_COLS, "  (".asCStr())
+        kfmt_i64(num.asPtr(), g_app_mods[i].size_bytes to int)
+        sh_append(b.asPtr(), SH_COLS, num.asPtr())
+        sh_append(b.asPtr(), SH_COLS, " bytes)".asCStr())
+        sh_push_line(b.asPtr(), 0x47D16C)
+        i = i + 1
+      if fat.ata_fat32_mounted():
+        var dents: [fat.Fat32DirInfo; 8] = [fat.Fat32DirInfo(); 8]
+        dn = fat.fat32_list_root(dents.asPtr(), 8)
+        var di = 0
+        while di < dn:
+          var b: [u8; SH_COLS] = [0 to u8; SH_COLS]
+          var num: [u8; 24] = [0 to u8; 24]
+          sh_append(b.asPtr(), SH_COLS, "  [FAT32] /".asCStr())
+          sh_append(b.asPtr(), SH_COLS, dents[di].name.asPtr())
+          sh_append(b.asPtr(), SH_COLS, "  (".asCStr())
+          kfmt_i64(num.asPtr(), dents[di].size_bytes)
+          sh_append(b.asPtr(), SH_COLS, num.asPtr())
+          sh_append(b.asPtr(), SH_COLS, " bytes, persistent ATA)".asCStr())
+          sh_push_line(b.asPtr(), 0xF5B742)
+          di = di + 1
+      else:
+        for vi in 0..<VFS_MAX_FILES:
+          if g_vfs[vi].used:
+            var b: [u8; SH_COLS] = [0 to u8; SH_COLS]
+            var num: [u8; 24] = [0 to u8; 24]
+            sh_append(b.asPtr(), SH_COLS, "  [RAMFS] ".asCStr())
+            sh_append(b.asPtr(), SH_COLS, g_vfs[vi].path.asPtr())
+            sh_append(b.asPtr(), SH_COLS, "  (".asCStr())
+            kfmt_i64(num.asPtr(), g_vfs[vi].len)
+            sh_append(b.asPtr(), SH_COLS, num.asPtr())
+            sh_append(b.asPtr(), SH_COLS, " bytes)".asCStr())
+            sh_push_line(b.asPtr(), 0xF5B742)
+    else if kstartswith(cmd, "run ".asCStr()):
+      arg = cmd.offset(4)
+      tid = elf64_exec_cstr(arg)
+      if tid > 0:
+        var b: [u8; SH_COLS] = [0 to u8; SH_COLS]
+        var num: [u8; 24] = [0 to u8; 24]
+        sh_append(b.asPtr(), SH_COLS, "Loaded external ELF64 '".asCStr())
+        sh_append(b.asPtr(), SH_COLS, arg)
+        sh_append(b.asPtr(), SH_COLS, "' @ 0x800000 -> TID ".asCStr())
+        kfmt_i64(num.asPtr(), tid)
+        sh_append(b.asPtr(), SH_COLS, num.asPtr())
+        sh_push_line(b.asPtr(), 0x47D16C)
+      else:
+        sh_push_line("ELF64 load failed (not found or invalid ELF64 binary).".asCStr(), 0xE8535B)
+    else if kstartswith(cmd, "cat ".asCStr()):
+      path = cmd.offset(4)
+      var buf: [u8; 512] = [0 to u8; 512]
+      n = vfs_read(path, buf.asPtr(), 512)
+      if n < 0:
+        sh_push_line("File not found in VFS.".asCStr(), 0xE8535B)
+      else:
+        var start = 0
+        var i = 0
+        while i <= n:
+          if i == n or buf[i] == (10 to u8):
+            var lbuf: [u8; SH_COLS] = [0 to u8; SH_COLS]
+            var ln = i - start
+            if ln >= SH_COLS: ln = SH_COLS - 1
+            var k = 0
+            while k < ln:
+              lbuf[k] = buf[start + k]
+              k = k + 1
+            lbuf[ln] = 0 to u8
+            if ln > 0:
+              sh_push_line(lbuf.asPtr(), 0xE5E9F0)
+            start = i + 1
+          i = i + 1
+    else if kstreq(cmd, "uname".asCStr()) or kstreq(cmd, "uname -a".asCStr()):
+      sh_push_line("QudsOS 0.2.0 x86_64 Pure-Quds Zero-C + Preemptive + FAT32 + ELF64".asCStr(), 0x47D16C)
+    else if kstreq(cmd, "mem".asCStr()):
+      var b: [u8; SH_COLS] = [0 to u8; SH_COLS]
+      var num: [u8; 24] = [0 to u8; 24]
+      sh_append(b.asPtr(), SH_COLS, "RAM: ".asCStr())
+      kfmt_i64(num.asPtr(), g_ram_usable_mb)
+      sh_append(b.asPtr(), SH_COLS, num.asPtr())
+      sh_append(b.asPtr(), SH_COLS, " MB usable | PMM 4K frames free: ".asCStr())
+      kfmt_i64(num.asPtr(), hw_pmm_free_frames())
+      sh_append(b.asPtr(), SH_COLS, num.asPtr())
+      sh_push_line(b.asPtr(), 0xB47CFF)
+    else if kstreq(cmd, "primes".asCStr()):
+      var b: [u8; SH_COLS] = [0 to u8; SH_COLS]
+      var num: [u8; 24] = [0 to u8; 24]
+      sh_append(b.asPtr(), SH_COLS, "Preemptive worker found ".asCStr())
+      kfmt_i64(num.asPtr(), hw_prime_count())
+      sh_append(b.asPtr(), SH_COLS, num.asPtr())
+      sh_append(b.asPtr(), SH_COLS, " primes (last=".asCStr())
+      kfmt_i64(num.asPtr(), hw_last_prime())
+      sh_append(b.asPtr(), SH_COLS, num.asPtr())
+      sh_append(b.asPtr(), SH_COLS, ")".asCStr())
+      sh_push_line(b.asPtr(), 0xF5B742)
+    else if kstreq(cmd, "ps".asCStr()):
+      var b: [u8; SH_COLS] = [0 to u8; SH_COLS]
+      var num: [u8; 24] = [0 to u8; 24]
+      sh_append(b.asPtr(), SH_COLS, "Active tasks: ".asCStr())
+      kfmt_i64(num.asPtr(), hw_sched_active_count())
+      sh_append(b.asPtr(), SH_COLS, num.asPtr())
+      sh_append(b.asPtr(), SH_COLS, " | Context switches: ".asCStr())
+      kfmt_i64(num.asPtr(), hw_sched_switches())
+      sh_append(b.asPtr(), SH_COLS, num.asPtr())
+      sh_push_line(b.asPtr(), 0x4CC2FF)
+      var i = 0
+      while i < g_task_count:
+        if g_tasks[i].state != 0:
+          var row: [u8; SH_COLS] = [0 to u8; SH_COLS]
+          sh_append(row.asPtr(), SH_COLS, "  TID ".asCStr())
+          kfmt_i64(num.asPtr(), g_tasks[i].tid)
+          sh_append(row.asPtr(), SH_COLS, num.asPtr())
+          sh_append(row.asPtr(), SH_COLS, "  ".asCStr())
+          sh_append(row.asPtr(), SH_COLS, g_tasks[i].name.asPtr())
+          sh_append(row.asPtr(), SH_COLS, "  ticks=".asCStr())
+          kfmt_i64(num.asPtr(), g_tasks[i].ticks_total)
+          sh_append(row.asPtr(), SH_COLS, num.asPtr())
+          sh_push_line(row.asPtr(), 0xC8C8D4)
+        i = i + 1
+    else if kstreq(cmd, "spawn".asCStr()):
+      tid = hw_sched_spawn_worker(5, 5)
+      if tid > 0:
+        var b: [u8; SH_COLS] = [0 to u8; SH_COLS]
+        var num: [u8; 24] = [0 to u8; 24]
+        sh_append(b.asPtr(), SH_COLS, "Spawned preemptive task quds_worker (TID ".asCStr())
+        kfmt_i64(num.asPtr(), tid)
+        sh_append(b.asPtr(), SH_COLS, num.asPtr())
+        sh_append(b.asPtr(), SH_COLS, ")".asCStr())
+        sh_push_line(b.asPtr(), 0x47D16C)
+      else:
+        sh_push_line("Task table full (max 12 tasks)".asCStr(), 0xE8535B)
+    else if kstartswith(cmd, "kill ".asCStr()):
+      var tid = 0
+      var p = 5
+      while true:
+        c = cmd.offset(p).read() to int
+        if c < 48 or c > 57:
+          break
+        tid = tid * 10 + (c - 48)
+        p = p + 1
+      if hw_sched_kill(tid):
+        sh_push_line("Terminated kernel task.".asCStr(), 0xF5B742)
+      else:
+        sh_push_line("Cannot kill protected or unknown TID.".asCStr(), 0xE8535B)
+    else:
+      sh_push_line("Unknown command. Type 'help' for available commands.".asCStr(), 0xE8535B)
+
+@noalloc
+public hw_shell_init() -> void:
+  vfs_seed_if_needed()
+  g_sh_count = 0
+  g_sh_in_len = 0
+  g_sh_input[0] = 0 to u8
+  unsafe:
+    sh_push_line("QudsOS 0.2 x86_64 Bare-Metal Kernel [100% Pure Quds - ZERO C Files]".asCStr(), 0x60CDFF)
+    sh_push_line("Type 'run notepad.elf' or click 'Notepad' in Dock. Press Esc to toggle focus.".asCStr(), 0xA6A6B4)
+
+@noalloc
+public hw_shell_exec_cstr(cmd: String) -> void:
+  unsafe:
+    sh_exec_cmd(cmd.asCStr())
+
+@noalloc
+public hw_shell_on_key(key: int) -> void:
+  if key == 13:
+    g_sh_input[g_sh_in_len] = 0 to u8
+    unsafe:
+      sh_exec_cmd(g_sh_input.asPtr())
+    g_sh_in_len = 0
+    g_sh_input[0] = 0 to u8
+  else if key == 8:
+    if g_sh_in_len > 0:
+      g_sh_in_len = g_sh_in_len - 1
+      g_sh_input[g_sh_in_len] = 0 to u8
+  else if key >= 32 and key <= 126 and g_sh_in_len < 48:
+    g_sh_input[g_sh_in_len] = key to u8
+    g_sh_in_len = g_sh_in_len + 1
+    g_sh_input[g_sh_in_len] = 0 to u8
+
+@noalloc
+public hw_shell_render(x: int, y: int, w: int, h: int) -> void:
+  fb.fb_clip_set(x, y, w, h)
+  line_h = 16
+  max_vis = (h - 28) / line_h
+  start = if g_sh_count > max_vis: (g_sh_count - max_vis) else: 0
+  var yy = y + 6
+  unsafe:
+    var i = start
+    while i < g_sh_count:
+      lp = g_sh_lines[i].asPtr()
+      fb.fb_draw_cstr_n(x + 10, yy, lp, kstrlen(lp), g_sh_colors[i] to int, 0, false)
+      yy = yy + line_h
+      i = i + 1
+    py = y + h - 22
+    var prompt: [u8; SH_COLS] = [0 to u8; SH_COLS]
+    sh_append(prompt.asPtr(), SH_COLS, "quds@kernel:~$ ".asCStr())
+    sh_append(prompt.asPtr(), SH_COLS, g_sh_input.asPtr())
+    if not hw_app_win_focused() and ((hw_sched_ticks() / 35) & 1) == 0:
+      sh_append(prompt.asPtr(), SH_COLS, "_".asCStr())
+    fb.fb_draw_cstr_n(x + 10, py, prompt.asPtr(), kstrlen(prompt.asPtr()), 0xF4F4F6, 0, true)
+  fb.fb_clip_reset()

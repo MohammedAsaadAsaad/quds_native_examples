@@ -1,101 +1,52 @@
 # QudsOS — Safe @noalloc Freestanding Hardware & Scheduler Bindings
 
-extern "C" header "hw.h":
-  hw_init_platform(mb2_magic: u64, mb2_info_addr: u64) -> void
-  hw_enable_interrupts() -> void
-  hw_disable_interrupts() -> void
-  hw_halt_once() -> void
-  hw_reboot() -> void
+use hw
+use fb as fb
 
-  hw_serial_str(s: String) -> void
-  hw_serial_i64(v: int) -> void
-  hw_serial_nl() -> void
-
-  hw_fb_width() -> int
-  hw_fb_height() -> int
-  hw_fb_bpp() -> int
-  hw_fb_phys_addr() -> int
-
-  hw_ram_total_mb() -> int
-  hw_ram_usable_mb() -> int
-  hw_pmm_total_frames() -> int
-  hw_pmm_used_frames() -> int
-  hw_pmm_free_frames() -> int
-  hw_kernel_size_kb() -> int
-  hw_kernel_start_addr() -> int
-  hw_kernel_end_addr() -> int
-
-  hw_sched_init() -> void
-  hw_sched_spawn_worker(kind: int, priority: int) -> int
-  hw_sched_kill(tid: int) -> bool
-  hw_sched_yield_hlt() -> void
-
-  hw_sched_ticks() -> int
-  hw_sched_switches() -> int
-  hw_sched_task_count() -> int
-  hw_sched_active_count() -> int
-  hw_sched_task_tid(i: int) -> int
-  hw_sched_task_state(i: int) -> int
-  hw_sched_task_ticks(i: int) -> int
-  hw_sched_task_cpu_tenths(i: int) -> int
-  hw_sched_task_prio(i: int) -> int
-  hw_sched_task_stack_kb(i: int) -> int
-
-  hw_set_prime_stats(count: int, last_prime: int) -> void
-  hw_prime_count() -> int
-  hw_last_prime() -> int
-  hw_wave_set(idx: int, val: int) -> void
-  hw_wave_get(idx: int) -> int
-  hw_monitor_tick(cycles: int, checksum: int) -> void
-  hw_monitor_cycles() -> int
-  hw_extra_work_inc() -> int
-  hw_extra_work_count() -> int
-
-  hw_poll_key() -> int
-  hw_mouse_x() -> int
-  hw_mouse_y() -> int
-  hw_mouse_left() -> bool
-  hw_mouse_clicked() -> bool
-  hw_input_frame_update() -> void
-
-  hw_fb_clear(rgb: int) -> void
-  hw_fb_present() -> void
-  hw_fb_rect(x: int, y: int, w: int, h: int, rgb: int) -> void
-  hw_fb_rect_a(x: int, y: int, w: int, h: int, rgb: int, alpha: int) -> void
-  hw_fb_rrect(x: int, y: int, w: int, h: int, r: int, rgb: int) -> void
-  hw_fb_rrect_a(x: int, y: int, w: int, h: int, r: int, rgb: int, alpha: int) -> void
-  hw_fb_rrect_outline(x: int, y: int, w: int, h: int, r: int, rgb: int) -> void
-  hw_fb_line(x0: int, y0: int, x1: int, y1: int, rgb: int, thickness: int) -> void
-  hw_fb_vline_grad(x: int, y0: int, y1: int, rgb: int, a_top: int, a_bot: int) -> void
-  hw_fb_circle_a(cx: int, cy: int, r: int, rgb: int, alpha: int) -> void
-  hw_fb_clip_set(x: int, y: int, w: int, h: int) -> void
-  hw_fb_clip_reset() -> void
-
-  hw_text(x: int, y: int, s: String, rgb: int, scale: int) -> void
-  hw_text_bold(x: int, y: int, s: String, rgb: int, scale: int) -> void
-  hw_text_i64(x: int, y: int, val: int, rgb: int, scale: int) -> void
-  hw_text_hex(x: int, y: int, val: int, rgb: int, scale: int) -> void
-  hw_text_pct(x: int, y: int, tenths: int, rgb: int, scale: int) -> void
-  hw_text_uptime(x: int, y: int, ticks: int, rgb: int, scale: int) -> void
-  hw_text_task_name(x: int, y: int, task_idx: int, rgb: int, scale: int) -> void
-  hw_text_cpu_brand(x: int, y: int, rgb: int, scale: int) -> void
-  hw_text_boot_name(x: int, y: int, rgb: int, scale: int) -> void
-
-  hw_shell_init() -> void
-  hw_shell_on_key(key: int) -> void
-  hw_shell_exec_cstr(cmd: String) -> void
-  hw_shell_render(x: int, y: int, w: int, h: int) -> void
-
-  hw_exec_app(name: String) -> int
-  hw_app_module_count() -> int
-  hw_app_win_visible() -> bool
-  hw_app_win_focused() -> bool
-  hw_app_win_set_focus(focused: bool) -> void
-  hw_route_key(key: int) -> void
-  hw_app_win_composite(mx: int, my: int, clicked: bool) -> void
-
-  hw_disk_mounted() -> bool
-  hw_text_disk_info(x: int, y: int, rgb: int, scale: int) -> void
+@noalloc
+hw_fb_width() -> int = fb.fb_width()
+@noalloc
+hw_fb_height() -> int = fb.fb_height()
+@noalloc
+hw_fb_bpp() -> int = fb.fb_bpp()
+@noalloc
+hw_fb_phys_addr() -> int = fb.fb_phys_addr()
+@noalloc
+hw_fb_clear(rgb: int) -> void:
+  fb.fb_clear(rgb)
+@noalloc
+hw_fb_present() -> void:
+  fb.fb_present()
+@noalloc
+hw_fb_rect(x: int, y: int, w: int, h: int, rgb: int) -> void:
+  fb.fb_rect(x, y, w, h, rgb)
+@noalloc
+hw_fb_rect_a(x: int, y: int, w: int, h: int, rgb: int, alpha: int) -> void:
+  fb.fb_rect_a(x, y, w, h, rgb, alpha)
+@noalloc
+hw_fb_rrect(x: int, y: int, w: int, h: int, r: int, rgb: int) -> void:
+  fb.fb_rrect(x, y, w, h, r, rgb)
+@noalloc
+hw_fb_rrect_a(x: int, y: int, w: int, h: int, r: int, rgb: int, alpha: int) -> void:
+  fb.fb_rrect_a(x, y, w, h, r, rgb, alpha)
+@noalloc
+hw_fb_rrect_outline(x: int, y: int, w: int, h: int, r: int, rgb: int) -> void:
+  fb.fb_rrect_outline(x, y, w, h, r, rgb)
+@noalloc
+hw_fb_line(x0: int, y0: int, x1: int, y1: int, rgb: int, thickness: int) -> void:
+  fb.fb_line(x0, y0, x1, y1, rgb, thickness)
+@noalloc
+hw_fb_vline_grad(x: int, y0: int, y1: int, rgb: int, a_top: int, a_bot: int) -> void:
+  fb.fb_vline_grad(x, y0, y1, rgb, a_top, a_bot)
+@noalloc
+hw_fb_circle_a(cx: int, cy: int, r: int, rgb: int, alpha: int) -> void:
+  fb.fb_circle_a(cx, cy, r, rgb, alpha)
+@noalloc
+hw_fb_clip_set(x: int, y: int, w: int, h: int) -> void:
+  fb.fb_clip_set(x, y, w, h)
+@noalloc
+hw_fb_clip_reset() -> void:
+  fb.fb_clip_reset()
 
 # Hardware descriptor structs verified at compile/boot time
 @packed

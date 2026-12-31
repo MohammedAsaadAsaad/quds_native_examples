@@ -1,0 +1,459 @@
+# QudsOS — 100% Pure Quds Double-Buffered Linear Framebuffer & Anti-Aliased Typography
+# Zero C files, zero header files, zero heap (@noalloc)!
+# Embeds 4 anti-aliased 4-bit alpha fonts directly via embed_bytes("assets/quds_fonts.bin").
+
+const FB_MAX_W = 1024
+const FB_MAX_H = 768
+const FB_PIXELS = 786432
+
+const FONT_PACK = embed_bytes("assets/quds_fonts.bin")
+
+static var g_backbuf: [u32; FB_PIXELS] = [0 to u32; FB_PIXELS]
+static var g_fb_mmio: Ptr<u8> = null
+static var g_fb_phys: u64 = 0 to u64
+static var g_fb_pitch: u32 = 0 to u32
+static var g_fb_w: int = 1024
+static var g_fb_h: int = 768
+static var g_fb_bpp: int = 32
+
+static var g_clip_x0: int = 0
+static var g_clip_y0: int = 0
+static var g_clip_x1: int = 1024
+static var g_clip_y1: int = 768
+
+@noalloc
+public fb_configure(addr: u64, pitch: u32, w: int, h: int, bpp: int) -> void:
+  g_fb_phys = addr
+  unsafe:
+    g_fb_mmio = (addr to usize) to Ptr<u8>
+  g_fb_pitch = pitch
+  g_fb_w = if w > FB_MAX_W: FB_MAX_W else: w
+  g_fb_h = if h > FB_MAX_H: FB_MAX_H else: h
+  g_fb_bpp = bpp
+  g_clip_x0 = 0
+  g_clip_y0 = 0
+  g_clip_x1 = g_fb_w
+  g_clip_y1 = g_fb_h
+
+@noalloc
+public fb_width() -> int = g_fb_w
+
+@noalloc
+public fb_height() -> int = g_fb_h
+
+@noalloc
+public fb_bpp() -> int = g_fb_bpp
+
+@noalloc
+public fb_phys_addr() -> int = g_fb_phys to int
+
+@noalloc
+public fb_backbuf_ptr() -> Ptr<u32>:
+  unsafe:
+    return g_backbuf.asPtr()
+
+@noalloc
+public blend_px(dst: u32, src: u32, a: u32) -> u32:
+  if a == (0 to u32):
+    return dst
+  if a >= (255 to u32):
+    return src
+  ia = (255 to u32) - a
+  r = ((((src >> (16 to u32)) & (0xFF to u32)) * a) + (((dst >> (16 to u32)) & (0xFF to u32)) * ia)) >> (8 to u32)
+  g = ((((src >> (8 to u32)) & (0xFF to u32)) * a) + (((dst >> (8 to u32)) & (0xFF to u32)) * ia)) >> (8 to u32)
+  b = (((src & (0xFF to u32)) * a) + ((dst & (0xFF to u32)) * ia)) >> (8 to u32)
+  return (r << (16 to u32)) | (g << (8 to u32)) | b
+
+@noalloc
+put_px(x: int, y: int, c: u32) -> void:
+  if x >= g_clip_x0 and x < g_clip_x1 and y >= g_clip_y0 and y < g_clip_y1:
+    idx = y * g_fb_w + x
+    if idx >= 0 and idx < FB_PIXELS:
+      g_backbuf[idx] = c
+
+@noalloc
+put_px_a(x: int, y: int, c: u32, a: u32) -> void:
+  if x >= g_clip_x0 and x < g_clip_x1 and y >= g_clip_y0 and y < g_clip_y1:
+    idx = y * g_fb_w + x
+    if idx >= 0 and idx < FB_PIXELS:
+      g_backbuf[idx] = blend_px(g_backbuf[idx], c, a)
+
+@noalloc
+isqrt_i32(v_in: int) -> int:
+  if v_in <= 0:
+    return 0
+  var v = v_in
+  var r = 0
+  var bit = 1 << 14
+  while bit > v:
+    bit = bit >> 2
+  while bit != 0:
+    if v >= (r + bit):
+      v = v - (r + bit)
+      r = (r >> 1) + bit
+    else:
+      r = r >> 1
+    bit = bit >> 2
+  return r
+
+@noalloc
+public fb_clip_set(x: int, y: int, w: int, h: int) -> void:
+  var x0 = x
+  var y0 = y
+  var x1 = x + w
+  var y1 = y + h
+  if x0 < 0: x0 = 0
+  if y0 < 0: y0 = 0
+  if x1 > g_fb_w: x1 = g_fb_w
+  if y1 > g_fb_h: y1 = g_fb_h
+  g_clip_x0 = x0
+  g_clip_y0 = y0
+  g_clip_x1 = x1
+  g_clip_y1 = y1
+
+@noalloc
+public fb_clip_reset() -> void:
+  g_clip_x0 = 0
+  g_clip_y0 = 0
+  g_clip_x1 = g_fb_w
+  g_clip_y1 = g_fb_h
+
+@noalloc
+public fb_clear(rgb: int) -> void:
+  c: u32 = (rgb & 0x00FFFFFF) to u32
+  c2: u64 = ((c to u64) << (32 to u64)) | (c to u64)
+  n64 = (g_fb_w * g_fb_h) / 2
+  unsafe:
+    dst = g_backbuf.asPtr() to Ptr<u64>
+    var i = 0
+    while i < n64:
+      dst.offset(i).write(c2)
+      i = i + 1
+
+@noalloc
+public fb_present() -> void:
+  if g_fb_mmio == null or g_fb_bpp != 32:
+    return
+  w64 = g_fb_w / 2
+  pitch = g_fb_pitch to int
+  unsafe:
+    bb = g_backbuf.asPtr()
+    var y = 0
+    while y < g_fb_h:
+      src = bb.offset(y * g_fb_w) to Ptr<u64>
+      dst = g_fb_mmio.offset(y * pitch) to Ptr<u64>
+      var x = 0
+      while x < w64:
+        dst.offset(x).volatile_write(src.offset(x).read())
+        x = x + 1
+      y = y + 1
+
+@noalloc
+public fb_rect(x: int, y: int, w: int, h: int, rgb: int) -> void:
+  if w <= 0 or h <= 0:
+    return
+  var x0 = x
+  var y0 = y
+  var x1 = x + w
+  var y1 = y + h
+  if x0 < g_clip_x0: x0 = g_clip_x0
+  if y0 < g_clip_y0: y0 = g_clip_y0
+  if x1 > g_clip_x1: x1 = g_clip_x1
+  if y1 > g_clip_y1: y1 = g_clip_y1
+  if x0 >= x1 or y0 >= y1:
+    return
+  c: u32 = (rgb & 0x00FFFFFF) to u32
+  unsafe:
+    bb = g_backbuf.asPtr()
+    var yy = y0
+    while yy < y1:
+      row = bb.offset(yy * g_fb_w)
+      var xx = x0
+      while xx < x1:
+        row.offset(xx).write(c)
+        xx = xx + 1
+      yy = yy + 1
+
+@noalloc
+public fb_rect_a(x: int, y: int, w: int, h: int, rgb: int, alpha: int) -> void:
+  if w <= 0 or h <= 0 or alpha <= 0:
+    return
+  if alpha >= 255:
+    fb_rect(x, y, w, h, rgb)
+    return
+  var x0 = x
+  var y0 = y
+  var x1 = x + w
+  var y1 = y + h
+  if x0 < g_clip_x0: x0 = g_clip_x0
+  if y0 < g_clip_y0: y0 = g_clip_y0
+  if x1 > g_clip_x1: x1 = g_clip_x1
+  if y1 > g_clip_y1: y1 = g_clip_y1
+  if x0 >= x1 or y0 >= y1:
+    return
+  c: u32 = (rgb & 0x00FFFFFF) to u32
+  a: u32 = alpha to u32
+  unsafe:
+    bb = g_backbuf.asPtr()
+    var yy = y0
+    while yy < y1:
+      row = bb.offset(yy * g_fb_w)
+      var xx = x0
+      while xx < x1:
+        p = row.offset(xx)
+        p.write(blend_px(p.read(), c, a))
+        xx = xx + 1
+      yy = yy + 1
+
+@noalloc
+rrect_impl(x: int, y: int, w: int, h: int, r_in: int, c: u32, a: u32) -> void:
+  if w <= 0 or h <= 0 or a == (0 to u32):
+    return
+  var rad = r_in
+  if rad < 0: rad = 0
+  if rad * 2 > w: rad = w / 2
+  if rad * 2 > h: rad = h / 2
+  x0 = x
+  y0 = y
+  x1 = x + w
+  y1 = y + h
+  unsafe:
+    bb = g_backbuf.asPtr()
+    var yy = y0
+    while yy < y1:
+      if yy >= g_clip_y0 and yy < g_clip_y1:
+        var dy = 0
+        if yy < y0 + rad:
+          dy = (y0 + rad) - yy
+        else if yy >= y1 - rad:
+          dy = yy - (y1 - rad - 1)
+        var inset = 0
+        if dy > 0:
+          dx2 = rad * rad - dy * dy
+          inset = rad - (if dx2 > 0: isqrt_i32(dx2) else: 0)
+        var sx = x0 + inset
+        var ex = x1 - inset
+        if sx < g_clip_x0: sx = g_clip_x0
+        if ex > g_clip_x1: ex = g_clip_x1
+        row = bb.offset(yy * g_fb_w)
+        if a >= (255 to u32):
+          var xx = sx
+          while xx < ex:
+            row.offset(xx).write(c)
+            xx = xx + 1
+        else:
+          var xx = sx
+          while xx < ex:
+            p = row.offset(xx)
+            p.write(blend_px(p.read(), c, a))
+            xx = xx + 1
+      yy = yy + 1
+
+@noalloc
+public fb_rrect(x: int, y: int, w: int, h: int, r: int, rgb: int) -> void:
+  rrect_impl(x, y, w, h, r, (rgb & 0x00FFFFFF) to u32, 255 to u32)
+
+@noalloc
+public fb_rrect_a(x: int, y: int, w: int, h: int, r: int, rgb: int, alpha: int) -> void:
+  var al = alpha
+  if al > 255: al = 255
+  if al > 0:
+    rrect_impl(x, y, w, h, r, (rgb & 0x00FFFFFF) to u32, al to u32)
+
+@noalloc
+public fb_rrect_outline(x: int, y: int, w: int, h: int, r_in: int, rgb: int) -> void:
+  if w <= 1 or h <= 1:
+    return
+  var rad = r_in
+  if rad < 0: rad = 0
+  if rad * 2 > w: rad = w / 2
+  if rad * 2 > h: rad = h / 2
+  c: u32 = (rgb & 0x00FFFFFF) to u32
+  x0 = x
+  y0 = y
+  x1 = x + w
+  y1 = y + h
+  fb_rect(x0 + rad, y0, w - 2 * rad, 1, rgb)
+  fb_rect(x0 + rad, y1 - 1, w - 2 * rad, 1, rgb)
+  fb_rect(x0, y0 + rad, 1, h - 2 * rad, rgb)
+  fb_rect(x1 - 1, y0 + rad, 1, h - 2 * rad, rgb)
+  var dy = 1
+  while dy <= rad:
+    dx = isqrt_i32(rad * rad - dy * dy)
+    put_px(x0 + rad - dx, y0 + rad - dy, c)
+    put_px(x1 - 1 - rad + dx, y0 + rad - dy, c)
+    put_px(x0 + rad - dx, y1 - 1 - rad + dy, c)
+    put_px(x1 - 1 - rad + dx, y1 - 1 - rad + dy, c)
+    dy = dy + 1
+
+@noalloc
+public fb_line(x0: int, y0: int, x1: int, y1: int, rgb: int, thickness: int) -> void:
+  c: u32 = (rgb & 0x00FFFFFF) to u32
+  var ix0 = x0
+  var iy0 = y0
+  ix1 = x1
+  iy1 = y1
+  dx = if ix1 >= ix0: (ix1 - ix0) else: (ix0 - ix1)
+  sx = if ix0 < ix1: 1 else: -1
+  dy = -(if iy1 >= iy0: (iy1 - iy0) else: (iy0 - iy1))
+  sy = if iy0 < iy1: 1 else: -1
+  var err = dx + dy
+  t = if thickness < 1: 1 else: thickness
+  while true:
+    var oy = 0
+    while oy < t:
+      var ox = 0
+      while ox < t:
+        put_px(ix0 + ox, iy0 + oy, c)
+        ox = ox + 1
+      oy = oy + 1
+    if ix0 == ix1 and iy0 == iy1:
+      break
+    e2 = 2 * err
+    if e2 >= dy:
+      err = err + dy
+      ix0 = ix0 + sx
+    if e2 <= dx:
+      err = err + dx
+      iy0 = iy0 + sy
+
+@noalloc
+public fb_vline_grad(x: int, y0: int, y1: int, rgb: int, a_top: int, a_bot: int) -> void:
+  if y1 <= y0 or x < g_clip_x0 or x >= g_clip_x1:
+    return
+  c: u32 = (rgb & 0x00FFFFFF) to u32
+  span = y1 - y0
+  sy = if y0 < g_clip_y0: g_clip_y0 else: y0
+  ey = if y1 > g_clip_y1: g_clip_y1 else: y1
+  var yy = sy
+  while yy < ey:
+    var a = a_top + ((a_bot - a_top) * (yy - y0)) / span
+    if a < 0: a = 0
+    if a > 255: a = 255
+    put_px_a(x, yy, c, a to u32)
+    yy = yy + 1
+
+@noalloc
+public fb_circle_a(cx: int, cy: int, r: int, rgb: int, alpha: int) -> void:
+  if r <= 0 or alpha <= 0:
+    return
+  c: u32 = (rgb & 0x00FFFFFF) to u32
+  a: u32 = (if alpha > 255: 255 else: alpha) to u32
+  var dy = -r
+  while dy <= r:
+    var dx = -r
+    while dx <= r:
+      if dx * dx + dy * dy <= r * r:
+        put_px_a(cx + dx, cy + dy, c, a)
+      dx = dx + 1
+    dy = dy + 1
+
+# =========================================================================
+# Embedded Anti-Aliased 4-Bit Alpha Font Engine (assets/quds_fonts.bin)
+# =========================================================================
+
+@noalloc
+pack_u32(off: int) -> int:
+  b0 = FONT_PACK[off] to int
+  b1 = FONT_PACK[off + 1] to int
+  b2 = FONT_PACK[off + 2] to int
+  b3 = FONT_PACK[off + 3] to int
+  return b0 | (b1 << 8) | (b2 << 16) | (b3 << 24)
+
+@noalloc
+pick_font_idx(scale: int, bold: bool) -> int:
+  if scale <= 0:
+    return 0
+  if scale >= 2:
+    return 3
+  if bold:
+    return 2
+  return 1
+
+@noalloc
+public fb_draw_cstr_n(x: int, y: int, s: Ptr<u8>, len: int, rgb: int, scale: int, bold: bool) -> void:
+  if s == null or len <= 0:
+    return
+  fidx = pick_font_idx(scale, bold)
+  glyphs_off = pack_u32(fidx * 16 + 4)
+  alpha_off = pack_u32(fidx * 16 + 8)
+  c: u32 = (rgb & 0x00FFFFFF) to u32
+  var pen_x = x
+  pen_y = y
+  unsafe:
+    var i = 0
+    while i < len:
+      var ch = s.offset(i).read() to int
+      if ch < 32 or ch > 126:
+        ch = 63
+      goff = glyphs_off + (ch - 32) * 12
+      adv = FONT_PACK[goff] to int
+      xoff = (FONT_PACK[goff + 1] to i8) to int
+      yoff = (FONT_PACK[goff + 2] to i8) to int
+      gw = FONT_PACK[goff + 3] to int
+      gh = FONT_PACK[goff + 4] to int
+      doff = pack_u32(goff + 8)
+      if gw > 0 and gh > 0:
+        gx0 = pen_x + xoff
+        gy0 = pen_y + yoff
+        base_a = alpha_off + doff
+        var idx = 0
+        var yy = 0
+        while yy < gh:
+          py = gy0 + yy
+          var xx = 0
+          while xx < gw:
+            byte = FONT_PACK[base_a + (idx >> 1)] to int
+            a4 = if (idx & 1) != 0: (byte & 0x0F) else: (byte >> 4)
+            idx = idx + 1
+            if a4 > 0:
+              put_px_a(gx0 + xx, py, c, (a4 * 17) to u32)
+            xx = xx + 1
+          yy = yy + 1
+      pen_x = pen_x + adv
+      i = i + 1
+
+@noalloc
+public fb_draw_canvas_text(canvas: Ptr<u32>, cw: int, ch_max: int, x: int, y: int, s: Ptr<u8>, len: int, rgb: int, scale: int, bold: bool) -> void:
+  if canvas == null or s == null or len <= 0:
+    return
+  fidx = pick_font_idx(scale, bold)
+  glyphs_off = pack_u32(fidx * 16 + 4)
+  alpha_off = pack_u32(fidx * 16 + 8)
+  c: u32 = (rgb & 0x00FFFFFF) to u32
+  var pen_x = x
+  pen_y = y
+  unsafe:
+    var i = 0
+    while i < len:
+      var ch = s.offset(i).read() to int
+      if ch < 32 or ch > 126:
+        ch = 63
+      goff = glyphs_off + (ch - 32) * 12
+      adv = FONT_PACK[goff] to int
+      xoff = (FONT_PACK[goff + 1] to i8) to int
+      yoff = (FONT_PACK[goff + 2] to i8) to int
+      gw = FONT_PACK[goff + 3] to int
+      gh = FONT_PACK[goff + 4] to int
+      doff = pack_u32(goff + 8)
+      if gw > 0 and gh > 0:
+        gx0 = pen_x + xoff
+        gy0 = pen_y + yoff
+        base_a = alpha_off + doff
+        var idx = 0
+        var yy = 0
+        while yy < gh:
+          py = gy0 + yy
+          var xx = 0
+          while xx < gw:
+            byte = FONT_PACK[base_a + (idx >> 1)] to int
+            a4 = if (idx & 1) != 0: (byte & 0x0F) else: (byte >> 4)
+            idx = idx + 1
+            px = gx0 + xx
+            if a4 > 0 and px >= 0 and px < cw and py >= 0 and py < ch_max:
+              p = canvas.offset(py * cw + px)
+              p.write(blend_px(p.read(), c, (a4 * 17) to u32))
+            xx = xx + 1
+          yy = yy + 1
+      pen_x = pen_x + adv
+      i = i + 1
