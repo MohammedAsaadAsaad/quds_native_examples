@@ -99,7 +99,7 @@ extern "C" header "hw.h":
 
 # Hardware descriptor structs verified at compile/boot time
 @packed
-pub value class IdtGate64:
+public value class IdtGate64:
   offset_low: u16
   selector: u16
   ist: u8
@@ -109,7 +109,7 @@ pub value class IdtGate64:
   zero: u32
 
 @packed
-pub value class GdtDesc64:
+public value class GdtDesc64:
   limit_low: u16
   base_low: u16
   base_mid: u8
@@ -118,435 +118,435 @@ pub value class GdtDesc64:
   base_high: u8
 
 @noalloc
-pub init_platform(magic: u64, mb2: u64) -> void:
+public init_platform(magic: u64, mb2: u64) -> void:
   unsafe:
     hw_init_platform(magic, mb2)
 
 @noalloc
-pub enable_irqs() -> void:
+public enable_irqs() -> void:
   unsafe:
     hw_enable_interrupts()
 
 @noalloc
-pub halt_once() -> void:
+public halt_once() -> void:
   unsafe:
     hw_halt_once()
 
 @noalloc
-pub serial_log(s: String) -> void:
+public serial_log(s: String) -> void:
   unsafe:
     hw_serial_str(s)
 
 @noalloc
-pub serial_i64(v: int) -> void:
+public serial_i64(v: int) -> void:
   unsafe:
     hw_serial_i64(v)
 
 @noalloc
-pub serial_nl() -> void:
+public serial_nl() -> void:
   unsafe:
     hw_serial_nl()
 
 @noalloc
-pub spawn_worker(kind: int, prio: int) -> int:
+public spawn_worker(kind: int, prio: int) -> int:
   var tid = -1
   unsafe:
     tid = hw_sched_spawn_worker(kind, prio)
   return tid
 
 @noalloc
-pub kill_task(tid: int) -> bool:
+public kill_task(tid: int) -> bool:
   var ok = false
   unsafe:
     ok = hw_sched_kill(tid)
   return ok
 
 @noalloc
-pub ticks() -> int:
+public ticks() -> int:
   var v = 0
   unsafe:
     v = hw_sched_ticks()
   return v
 
 @noalloc
-pub ctx_switches() -> int:
+public ctx_switches() -> int:
   var v = 0
   unsafe:
     v = hw_sched_switches()
   return v
 
 @noalloc
-pub task_count() -> int:
+public task_count() -> int:
   var v = 0
   unsafe:
     v = hw_sched_task_count()
   return v
 
 @noalloc
-pub active_tasks() -> int:
+public active_tasks() -> int:
   var v = 0
   unsafe:
     v = hw_sched_active_count()
   return v
 
 @noalloc
-pub task_tid(i: int) -> int:
+public task_tid(i: int) -> int:
   var v = 0
   unsafe:
     v = hw_sched_task_tid(i)
   return v
 
 @noalloc
-pub task_state(i: int) -> int:
+public task_state(i: int) -> int:
   var v = 0
   unsafe:
     v = hw_sched_task_state(i)
   return v
 
 @noalloc
-pub task_ticks(i: int) -> int:
+public task_ticks(i: int) -> int:
   var v = 0
   unsafe:
     v = hw_sched_task_ticks(i)
   return v
 
 @noalloc
-pub task_cpu_tenths(i: int) -> int:
+public task_cpu_tenths(i: int) -> int:
   var v = 0
   unsafe:
     v = hw_sched_task_cpu_tenths(i)
   return v
 
 @noalloc
-pub task_prio(i: int) -> int:
+public task_prio(i: int) -> int:
   var v = 0
   unsafe:
     v = hw_sched_task_prio(i)
   return v
 
 @noalloc
-pub task_stack_kb(i: int) -> int:
+public task_stack_kb(i: int) -> int:
   var v = 0
   unsafe:
     v = hw_sched_task_stack_kb(i)
   return v
 
 @noalloc
-pub set_prime_stats(count: int, last_p: int) -> void:
+public set_prime_stats(count: int, last_p: int) -> void:
   unsafe:
     hw_set_prime_stats(count, last_p)
 
 @noalloc
-pub prime_count() -> int:
+public prime_count() -> int:
   var v = 0
   unsafe:
     v = hw_prime_count()
   return v
 
 @noalloc
-pub last_prime() -> int:
+public last_prime() -> int:
   var v = 0
   unsafe:
     v = hw_last_prime()
   return v
 
 @noalloc
-pub wave_set(i: int, val: int) -> void:
+public wave_set(i: int, val: int) -> void:
   unsafe:
     hw_wave_set(i, val)
 
 @noalloc
-pub wave_get(i: int) -> int:
+public wave_get(i: int) -> int:
   var v = 0
   unsafe:
     v = hw_wave_get(i)
   return v
 
 @noalloc
-pub monitor_tick(cycles: int, chk: int) -> void:
+public monitor_tick(cycles: int, chk: int) -> void:
   unsafe:
     hw_monitor_tick(cycles, chk)
 
 @noalloc
-pub monitor_cycles() -> int:
+public monitor_cycles() -> int:
   var v = 0
   unsafe:
     v = hw_monitor_cycles()
   return v
 
 @noalloc
-pub extra_work_inc() -> int:
+public extra_work_inc() -> int:
   var v = 0
   unsafe:
     v = hw_extra_work_inc()
   return v
 
 @noalloc
-pub extra_work_count() -> int:
+public extra_work_count() -> int:
   var v = 0
   unsafe:
     v = hw_extra_work_count()
   return v
 
 @noalloc
-pub poll_key() -> int:
+public poll_key() -> int:
   var k = 0
   unsafe:
     k = hw_poll_key()
   return k
 
 @noalloc
-pub input_update() -> void:
+public input_update() -> void:
   unsafe:
     hw_input_frame_update()
 
 @noalloc
-pub mouse_x() -> int:
+public mouse_x() -> int:
   var v = 0
   unsafe:
     v = hw_mouse_x()
   return v
 
 @noalloc
-pub mouse_y() -> int:
+public mouse_y() -> int:
   var v = 0
   unsafe:
     v = hw_mouse_y()
   return v
 
 @noalloc
-pub mouse_clicked() -> bool:
+public mouse_clicked() -> bool:
   var v = false
   unsafe:
     v = hw_mouse_clicked()
   return v
 
 @noalloc
-pub fb_w() -> int:
+public fb_w() -> int:
   var v = 1024
   unsafe:
     v = hw_fb_width()
   return v
 
 @noalloc
-pub fb_h() -> int:
+public fb_h() -> int:
   var v = 768
   unsafe:
     v = hw_fb_height()
   return v
 
 @noalloc
-pub fb_bpp() -> int:
+public fb_bpp() -> int:
   var v = 32
   unsafe:
     v = hw_fb_bpp()
   return v
 
 @noalloc
-pub fb_phys() -> int:
+public fb_phys() -> int:
   var v = 0
   unsafe:
     v = hw_fb_phys_addr()
   return v
 
 @noalloc
-pub ram_total_mb() -> int:
+public ram_total_mb() -> int:
   var v = 0
   unsafe:
     v = hw_ram_total_mb()
   return v
 
 @noalloc
-pub ram_usable_mb() -> int:
+public ram_usable_mb() -> int:
   var v = 0
   unsafe:
     v = hw_ram_usable_mb()
   return v
 
 @noalloc
-pub pmm_total() -> int:
+public pmm_total() -> int:
   var v = 0
   unsafe:
     v = hw_pmm_total_frames()
   return v
 
 @noalloc
-pub pmm_used() -> int:
+public pmm_used() -> int:
   var v = 0
   unsafe:
     v = hw_pmm_used_frames()
   return v
 
 @noalloc
-pub pmm_free() -> int:
+public pmm_free() -> int:
   var v = 0
   unsafe:
     v = hw_pmm_free_frames()
   return v
 
 @noalloc
-pub kernel_kb() -> int:
+public kernel_kb() -> int:
   var v = 0
   unsafe:
     v = hw_kernel_size_kb()
   return v
 
 @noalloc
-pub kernel_start() -> int:
+public kernel_start() -> int:
   var v = 0
   unsafe:
     v = hw_kernel_start_addr()
   return v
 
 @noalloc
-pub kernel_end() -> int:
+public kernel_end() -> int:
   var v = 0
   unsafe:
     v = hw_kernel_end_addr()
   return v
 
 @noalloc
-pub clear(rgb: int) -> void:
+public clear(rgb: int) -> void:
   unsafe:
     hw_fb_clear(rgb)
 
 @noalloc
-pub present() -> void:
+public present() -> void:
   unsafe:
     hw_fb_present()
 
 @noalloc
-pub rect(x: int, y: int, w: int, h: int, rgb: int) -> void:
+public rect(x: int, y: int, w: int, h: int, rgb: int) -> void:
   unsafe:
     hw_fb_rect(x, y, w, h, rgb)
 
 @noalloc
-pub rect_a(x: int, y: int, w: int, h: int, rgb: int, a: int) -> void:
+public rect_a(x: int, y: int, w: int, h: int, rgb: int, a: int) -> void:
   unsafe:
     hw_fb_rect_a(x, y, w, h, rgb, a)
 
 @noalloc
-pub rrect(x: int, y: int, w: int, h: int, r: int, rgb: int) -> void:
+public rrect(x: int, y: int, w: int, h: int, r: int, rgb: int) -> void:
   unsafe:
     hw_fb_rrect(x, y, w, h, r, rgb)
 
 @noalloc
-pub rrect_a(x: int, y: int, w: int, h: int, r: int, rgb: int, a: int) -> void:
+public rrect_a(x: int, y: int, w: int, h: int, r: int, rgb: int, a: int) -> void:
   unsafe:
     hw_fb_rrect_a(x, y, w, h, r, rgb, a)
 
 @noalloc
-pub rrect_outline(x: int, y: int, w: int, h: int, r: int, rgb: int) -> void:
+public rrect_outline(x: int, y: int, w: int, h: int, r: int, rgb: int) -> void:
   unsafe:
     hw_fb_rrect_outline(x, y, w, h, r, rgb)
 
 @noalloc
-pub line(x0: int, y0: int, x1: int, y1: int, rgb: int, thick: int) -> void:
+public line(x0: int, y0: int, x1: int, y1: int, rgb: int, thick: int) -> void:
   unsafe:
     hw_fb_line(x0, y0, x1, y1, rgb, thick)
 
 @noalloc
-pub vline_grad(x: int, y0: int, y1: int, rgb: int, at: int, ab: int) -> void:
+public vline_grad(x: int, y0: int, y1: int, rgb: int, at: int, ab: int) -> void:
   unsafe:
     hw_fb_vline_grad(x, y0, y1, rgb, at, ab)
 
 @noalloc
-pub circle_a(cx: int, cy: int, r: int, rgb: int, a: int) -> void:
+public circle_a(cx: int, cy: int, r: int, rgb: int, a: int) -> void:
   unsafe:
     hw_fb_circle_a(cx, cy, r, rgb, a)
 
 @noalloc
-pub text(x: int, y: int, s: String, rgb: int, scale: int) -> void:
+public text(x: int, y: int, s: String, rgb: int, scale: int) -> void:
   unsafe:
     hw_text(x, y, s, rgb, scale)
 
 @noalloc
-pub text_bold(x: int, y: int, s: String, rgb: int, scale: int) -> void:
+public text_bold(x: int, y: int, s: String, rgb: int, scale: int) -> void:
   unsafe:
     hw_text_bold(x, y, s, rgb, scale)
 
 @noalloc
-pub text_i64(x: int, y: int, v: int, rgb: int, scale: int) -> void:
+public text_i64(x: int, y: int, v: int, rgb: int, scale: int) -> void:
   unsafe:
     hw_text_i64(x, y, v, rgb, scale)
 
 @noalloc
-pub text_hex(x: int, y: int, v: int, rgb: int, scale: int) -> void:
+public text_hex(x: int, y: int, v: int, rgb: int, scale: int) -> void:
   unsafe:
     hw_text_hex(x, y, v, rgb, scale)
 
 @noalloc
-pub text_pct(x: int, y: int, t: int, rgb: int, scale: int) -> void:
+public text_pct(x: int, y: int, t: int, rgb: int, scale: int) -> void:
   unsafe:
     hw_text_pct(x, y, t, rgb, scale)
 
 @noalloc
-pub text_uptime(x: int, y: int, t: int, rgb: int, scale: int) -> void:
+public text_uptime(x: int, y: int, t: int, rgb: int, scale: int) -> void:
   unsafe:
     hw_text_uptime(x, y, t, rgb, scale)
 
 @noalloc
-pub text_task_name(x: int, y: int, idx: int, rgb: int, scale: int) -> void:
+public text_task_name(x: int, y: int, idx: int, rgb: int, scale: int) -> void:
   unsafe:
     hw_text_task_name(x, y, idx, rgb, scale)
 
 @noalloc
-pub text_cpu_brand(x: int, y: int, rgb: int, scale: int) -> void:
+public text_cpu_brand(x: int, y: int, rgb: int, scale: int) -> void:
   unsafe:
     hw_text_cpu_brand(x, y, rgb, scale)
 
 @noalloc
-pub text_boot_name(x: int, y: int, rgb: int, scale: int) -> void:
+public text_boot_name(x: int, y: int, rgb: int, scale: int) -> void:
   unsafe:
     hw_text_boot_name(x, y, rgb, scale)
 
 @noalloc
-pub shell_key(k: int) -> void:
+public shell_key(k: int) -> void:
   unsafe:
     hw_shell_on_key(k)
 
 @noalloc
-pub shell_exec(cmd: String) -> void:
+public shell_exec(cmd: String) -> void:
   unsafe:
     hw_shell_exec_cstr(cmd)
 
 @noalloc
-pub shell_render(x: int, y: int, w: int, h: int) -> void:
+public shell_render(x: int, y: int, w: int, h: int) -> void:
   unsafe:
     hw_shell_render(x, y, w, h)
 
 @noalloc
-pub exec_app(name: String) -> int:
+public exec_app(name: String) -> int:
   var tid = -1
   unsafe:
     tid = hw_exec_app(name)
   return tid
 
 @noalloc
-pub app_win_visible() -> bool:
+public app_win_visible() -> bool:
   var v = false
   unsafe:
     v = hw_app_win_visible()
   return v
 
 @noalloc
-pub route_key(k: int) -> void:
+public route_key(k: int) -> void:
   unsafe:
     hw_route_key(k)
 
 @noalloc
-pub app_win_composite(mx: int, my: int, clicked: bool) -> void:
+public app_win_composite(mx: int, my: int, clicked: bool) -> void:
   unsafe:
     hw_app_win_composite(mx, my, clicked)
 
 @noalloc
-pub disk_mounted() -> bool:
+public disk_mounted() -> bool:
   var v = false
   unsafe:
     v = hw_disk_mounted()
   return v
 
 @noalloc
-pub text_disk_info(x: int, y: int, rgb: int, scale: int) -> void:
+public text_disk_info(x: int, y: int, rgb: int, scale: int) -> void:
   unsafe:
     hw_text_disk_info(x, y, rgb, scale)

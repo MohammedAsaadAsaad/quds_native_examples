@@ -8,52 +8,52 @@ const APP_BADGE = embed_bytes("assets/app_badge.bin")
 # =========================================================================
 # Windows 11 File Explorer Fluent Dark Palette
 # =========================================================================
-pub const COL_BG           = 0x19191B
-pub const COL_TABBAR       = 0x141416
-pub const COL_TOOLBAR      = 0x202023
-pub const COL_NAVBAR       = 0x1D1D20
-pub const COL_SIDEBAR      = 0x1C1C1F
-pub const COL_SURFACE      = 0x19191B
-pub const COL_PREVIEW      = 0x1E1E21
-pub const COL_ELEVATED     = 0x28282D
-pub const COL_INPUT        = 0x25252A
-pub const COL_HOVER        = 0x2E2E35
-pub const COL_SELECT       = 0x1E3A54
-pub const COL_SELECT_BDR   = 0x3A6E9C
-pub const COL_BORDER       = 0x2F2F36
-pub const COL_BORDER_LIGHT = 0x42424C
+public const COL_BG           = 0x19191B
+public const COL_TABBAR       = 0x141416
+public const COL_TOOLBAR      = 0x202023
+public const COL_NAVBAR       = 0x1D1D20
+public const COL_SIDEBAR      = 0x1C1C1F
+public const COL_SURFACE      = 0x19191B
+public const COL_PREVIEW      = 0x1E1E21
+public const COL_ELEVATED     = 0x28282D
+public const COL_INPUT        = 0x25252A
+public const COL_HOVER        = 0x2E2E35
+public const COL_SELECT       = 0x1E3A54
+public const COL_SELECT_BDR   = 0x3A6E9C
+public const COL_BORDER       = 0x2F2F36
+public const COL_BORDER_LIGHT = 0x42424C
 
-pub const COL_TEXT         = 0xF3F3F6
-pub const COL_TEXT_SUB     = 0xB5B5C0
-pub const COL_TEXT_MUTED   = 0x7D7D8A
+public const COL_TEXT         = 0xF3F3F6
+public const COL_TEXT_SUB     = 0xB5B5C0
+public const COL_TEXT_MUTED   = 0x7D7D8A
 
-pub const COL_ACCENT       = 0x60CDFF
-pub const COL_ACCENT_DARK  = 0x164E70
-pub const COL_FOLDER       = 0xF2C94C
-pub const COL_FOLDER_BACK  = 0xC99A22
-pub const COL_FOLDER_SHINE = 0xFFE082
-pub const COL_CODE         = 0x60CDFF
-pub const COL_DOC          = 0x8AB4F8
-pub const COL_IMG          = 0x47D16C
-pub const COL_BIN          = 0xB47CFF
-pub const COL_ARCHIVE      = 0xF5A623
-pub const COL_DANGER       = 0xE8535B
-pub const COL_DANGER_BG    = 0x4A2226
-pub const COL_OK           = 0x47D16C
+public const COL_ACCENT       = 0x60CDFF
+public const COL_ACCENT_DARK  = 0x164E70
+public const COL_FOLDER       = 0xF2C94C
+public const COL_FOLDER_BACK  = 0xC99A22
+public const COL_FOLDER_SHINE = 0xFFE082
+public const COL_CODE         = 0x60CDFF
+public const COL_DOC          = 0x8AB4F8
+public const COL_IMG          = 0x47D16C
+public const COL_BIN          = 0xB47CFF
+public const COL_ARCHIVE      = 0xF5A623
+public const COL_DANGER       = 0xE8535B
+public const COL_DANGER_BG    = 0x4A2226
+public const COL_OK           = 0x47D16C
 
 # =========================================================================
 # Hit Testing & UTF-8 Safe Text Utilities
 # =========================================================================
 
-pub hit(mx: int, my: int, x: int, y: int, w: int, h: int) -> bool:
+public hit(mx: int, my: int, x: int, y: int, w: int, h: int) -> bool:
   return mx >= x and mx < (x + w) and my >= y and my < (y + h)
 
-pub fmt_tenths(tenths: int) -> String:
+public fmt_tenths(tenths: int) -> String:
   whole = tenths / 10
   frac = tenths % 10
   return "{whole}.{frac}"
 
-pub fmt_size(bytes: int) -> String:
+public fmt_size(bytes: int) -> String:
   if bytes < 0:
     return ""
   if bytes < 1024:
@@ -67,7 +67,7 @@ pub fmt_size(bytes: int) -> String:
   gb10 = (bytes * 10) / (1024 * 1024 * 1024)
   return "{gb10 / 10}.{gb10 % 10} GB"
 
-pub fmt_mb(mb: int) -> String:
+public fmt_mb(mb: int) -> String:
   if mb < 1024:
     return "{mb} MB"
   gb10 = (mb * 10) / 1024
@@ -76,13 +76,13 @@ pub fmt_mb(mb: int) -> String:
   tb10 = (mb * 10) / (1024 * 1024)
   return "{tb10 / 10}.{tb10 % 10} TB"
 
-pub fmt_kb_mb(kb: int) -> String:
+public fmt_kb_mb(kb: int) -> String:
   if kb < 1024:
     return "{kb} KB"
   mb10 = (kb * 10) / 1024
   return "{mb10 / 10}.{mb10 % 10} MB"
 
-pub ext_color(ext: String) -> int:
+public ext_color(ext: String) -> int:
   if ext == "quds" or ext == "c" or ext == "h" or ext == "cpp" or ext == "rs" or ext == "py" or ext == "sh":
     return COL_CODE
   if ext == "png" or ext == "jpg" or ext == "jpeg" or ext == "bmp" or ext == "svg":
@@ -96,7 +96,7 @@ pub ext_color(ext: String) -> int:
   return COL_DOC
 
 # Codepoint-safe UTF-8 truncation using built-in String.charSlice() (never splits multi-byte Arabic characters!)
-pub truncate_text(s: String, max_px: int, scale: int) -> String:
+public truncate_text(s: String, max_px: int, scale: int) -> String:
   if max_px <= 16:
     return "..."
   if sys.text_width(s, scale) <= max_px:
@@ -112,7 +112,7 @@ pub truncate_text(s: String, max_px: int, scale: int) -> String:
     cut = cut - 1
   return "..."
 
-pub basename_of(path: String) -> String:
+public basename_of(path: String) -> String:
   n = path.byteLength
   if n == 0:
     return "This PC"
@@ -138,7 +138,7 @@ pub basename_of(path: String) -> String:
   return path.slice(0, end)
 
 # Right-aligned text helper for Arabic RTL labels (accounts for wider bold advance)
-pub draw_text_right(right_x: int, y: int, s: String, rgb: int, scale: int, bold: bool) -> void:
+public draw_text_right(right_x: int, y: int, s: String, rgb: int, scale: int, bold: bool) -> void:
   w = sys.text_width(s, scale)
   if bold:
     bw = (w * 112) / 100 + 2
@@ -152,7 +152,7 @@ pub draw_text_right(right_x: int, y: int, s: String, rgb: int, scale: int, bold:
 
 const BADGE_PALETTE: [int; 6] = [0, COL_FOLDER_BACK, COL_FOLDER, COL_FOLDER_SHINE, COL_ACCENT, 0x2684B8]
 
-pub draw_indexed_sprite(x: int, y: int, w: int, h: int, pixels: Slice<u8>, palette: Slice<int>) -> void:
+public draw_indexed_sprite(x: int, y: int, w: int, h: int, pixels: Slice<u8>, palette: Slice<int>) -> void:
   if pixels.length < w * h:
     return
   var py = 0
@@ -165,17 +165,17 @@ pub draw_indexed_sprite(x: int, y: int, w: int, h: int, pixels: Slice<u8>, palet
       px_i = px_i + 1
     py = py + 1
 
-pub draw_app_icon(x: int, y: int) -> void:
+public draw_app_icon(x: int, y: int) -> void:
   # Passes compile-time embed_bytes("assets/app_badge.bin") as a zero-copy Slice<u8>
   draw_indexed_sprite(x, y, 20, 20, APP_BADGE, BADGE_PALETTE)
 
-pub draw_folder_small(x: int, y: int) -> void:
+public draw_folder_small(x: int, y: int) -> void:
   sys.rrect(x + 1, y + 2, 7, 4, 1, COL_FOLDER_BACK)
   sys.rrect(x + 1, y + 4, 16, 11, 2, COL_FOLDER_BACK)
   sys.rrect(x + 1, y + 6, 16, 10, 2, COL_FOLDER)
   sys.rect(x + 2, y + 6, 14, 1, COL_FOLDER_SHINE)
 
-pub draw_folder_large(x: int, y: int) -> void:
+public draw_folder_large(x: int, y: int) -> void:
   sys.rrect(x + 2, y + 5, 18, 8, 3, COL_FOLDER_BACK)
   sys.rrect(x + 2, y + 10, 44, 30, 4, COL_FOLDER_BACK)
   sys.rrect(x + 6, y + 12, 36, 6, 1, 0xFFF5D6)
@@ -183,7 +183,7 @@ pub draw_folder_large(x: int, y: int) -> void:
   sys.rect(x + 5, y + 16, 38, 2, COL_FOLDER_SHINE)
   sys.rect(x + 5, y + 39, 38, 2, 0xD4A22A)
 
-pub draw_file_small(x: int, y: int, ext: String) -> void:
+public draw_file_small(x: int, y: int, ext: String) -> void:
   col = ext_color(ext)
   sys.rrect(x + 2, y + 1, 13, 16, 2, 0x2B2B33)
   sys.rrect_outline(x + 2, y + 1, 13, 16, 2, col)
@@ -192,7 +192,7 @@ pub draw_file_small(x: int, y: int, ext: String) -> void:
   sys.rect(x + 5, y + 11, 7, 1, COL_TEXT_SUB)
   sys.rect(x + 5, y + 14, 5, 1, COL_TEXT_MUTED)
 
-pub draw_file_large(x: int, y: int, ext: String) -> void:
+public draw_file_large(x: int, y: int, ext: String) -> void:
   col = ext_color(ext)
   sys.rrect(x + 6, y + 3, 36, 42, 4, 0x26262E)
   sys.rrect_outline(x + 6, y + 3, 36, 42, 4, col)
@@ -208,7 +208,7 @@ pub draw_file_large(x: int, y: int, ext: String) -> void:
   sys.rect(x + 11, y + 12, 16, 2, COL_TEXT_SUB)
   sys.rect(x + 11, y + 17, 22, 2, COL_TEXT_MUTED)
 
-pub draw_drive_icon(x: int, y: int, large: bool, accent: int) -> void:
+public draw_drive_icon(x: int, y: int, large: bool, accent: int) -> void:
   if not large:
     sys.rrect(x + 1, y + 4, 16, 10, 2, 0x353740)
     sys.rrect_outline(x + 1, y + 4, 16, 10, 2, 0x7A8290)
@@ -221,42 +221,42 @@ pub draw_drive_icon(x: int, y: int, large: bool, accent: int) -> void:
   sys.rect(x + 6, y + 24, 22, 3, 0x1D1F25)
   sys.circle_a(x + 34, y + 25, 2, accent, 255)
 
-pub draw_arrow_left(x: int, y: int, col: int) -> void:
+public draw_arrow_left(x: int, y: int, col: int) -> void:
   sys.line(x + 12, y + 7, x + 3, y + 7, col, 2)
   sys.line(x + 3, y + 7, x + 7, y + 3, col, 2)
   sys.line(x + 3, y + 7, x + 7, y + 11, col, 2)
 
-pub draw_arrow_right(x: int, y: int, col: int) -> void:
+public draw_arrow_right(x: int, y: int, col: int) -> void:
   sys.line(x + 2, y + 7, x + 11, y + 7, col, 2)
   sys.line(x + 11, y + 7, x + 7, y + 3, col, 2)
   sys.line(x + 11, y + 7, x + 7, y + 11, col, 2)
 
-pub draw_arrow_up(x: int, y: int, col: int) -> void:
+public draw_arrow_up(x: int, y: int, col: int) -> void:
   sys.line(x + 7, y + 12, x + 7, y + 3, col, 2)
   sys.line(x + 7, y + 3, x + 3, y + 7, col, 2)
   sys.line(x + 7, y + 3, x + 11, y + 7, col, 2)
 
-pub draw_refresh_icon(x: int, y: int, col: int) -> void:
+public draw_refresh_icon(x: int, y: int, col: int) -> void:
   sys.rrect_outline(x + 2, y + 2, 11, 11, 5, col)
   sys.rect(x + 9, y + 2, 5, 4, COL_NAVBAR)
   sys.line(x + 10, y + 2, x + 13, y + 5, col, 2)
   sys.line(x + 10, y + 6, x + 13, y + 5, col, 2)
 
-pub draw_search_icon(x: int, y: int, col: int) -> void:
+public draw_search_icon(x: int, y: int, col: int) -> void:
   sys.rrect_outline(x + 1, y + 1, 9, 9, 4, col)
   sys.line(x + 8, y + 8, x + 13, y + 13, col, 2)
 
-pub draw_home_icon(x: int, y: int, col: int) -> void:
+public draw_home_icon(x: int, y: int, col: int) -> void:
   sys.line(x + 8, y + 2, x + 2, y + 8, col, 2)
   sys.line(x + 8, y + 2, x + 14, y + 8, col, 2)
   sys.rrect_outline(x + 4, y + 8, 9, 7, 1, col)
 
-pub draw_pc_icon(x: int, y: int, col: int) -> void:
+public draw_pc_icon(x: int, y: int, col: int) -> void:
   sys.rrect_outline(x + 1, y + 2, 14, 10, 2, col)
   sys.rect(x + 6, y + 12, 4, 2, col)
   sys.rect(x + 4, y + 14, 8, 2, col)
 
-pub draw_qa_icon(kind: int, x: int, y: int) -> void:
+public draw_qa_icon(kind: int, x: int, y: int) -> void:
   if kind == 0:
     draw_home_icon(x, y, COL_ACCENT)
   else if kind == 1:
@@ -276,7 +276,7 @@ pub draw_qa_icon(kind: int, x: int, y: int) -> void:
   else:
     draw_folder_small(x, y)
 
-pub draw_cmd_btn(x: int, y: int, w: int, h: int, label: String, mx: int, my: int, enabled: bool, active: bool, danger: bool) -> bool:
+public draw_cmd_btn(x: int, y: int, w: int, h: int, label: String, mx: int, my: int, enabled: bool, active: bool, danger: bool) -> bool:
   hovered = enabled and hit(mx, my, x, y, w, h)
   var bg = COL_TOOLBAR
   var bdr = COL_TOOLBAR
@@ -304,7 +304,7 @@ pub draw_cmd_btn(x: int, y: int, w: int, h: int, label: String, mx: int, my: int
   sys.text(x + (w - tw) / 2, y + (h - 15) / 2, label, fg, 1)
   return hovered
 
-pub draw_button(x: int, y: int, w: int, h: int, label: String, mx: int, my: int, accent: bool, danger: bool) -> bool:
+public draw_button(x: int, y: int, w: int, h: int, label: String, mx: int, my: int, accent: bool, danger: bool) -> bool:
   hovered = hit(mx, my, x, y, w, h)
   var bg = COL_ELEVATED
   var bdr = COL_BORDER_LIGHT
@@ -331,7 +331,7 @@ pub draw_button(x: int, y: int, w: int, h: int, label: String, mx: int, my: int,
     sys.text(x + (w - tw) / 2, y + (h - 15) / 2, label, fg, 1)
   return hovered
 
-pub draw_scrollbar(x: int, y: int, h: int, scroll_pos: int, visible_rows: int, total_rows: int) -> void:
+public draw_scrollbar(x: int, y: int, h: int, scroll_pos: int, visible_rows: int, total_rows: int) -> void:
   if total_rows <= visible_rows or total_rows <= 0:
     return
   sys.rrect(x, y, 6, h, 3, 0x202025)

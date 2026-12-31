@@ -1,7 +1,7 @@
 # quds_db — Pure-Quds @noalloc IEEE CRC32 Checksum (0 heap allocations)
 
 @noalloc
-pub crc32_update(seed: u32, data: Slice<u8>) -> u32:
+public crc32_update(seed: u32, data: Slice<u8>) -> u32:
   var crc = seed ^ (0xFFFFFFFF to u32)
   var i = 0
   while i < data.length:
@@ -17,5 +17,5 @@ pub crc32_update(seed: u32, data: Slice<u8>) -> u32:
   return crc ^ (0xFFFFFFFF to u32)
 
 @noalloc
-pub crc32(data: Slice<u8>) -> u32:
+public crc32(data: Slice<u8>) -> u32:
   return crc32_update(0 to u32, data)

@@ -1,26 +1,26 @@
 # QudsCode — UTF-8 Safe Syntax Highlighter for Quds, C/C++, TOML & Markdown
 
-pub const LANG_QUDS  = 0
-pub const LANG_C     = 1
-pub const LANG_TOML  = 2
-pub const LANG_PLAIN = 3
+public const LANG_QUDS  = 0
+public const LANG_C     = 1
+public const LANG_TOML  = 2
+public const LANG_PLAIN = 3
 
-pub const TOK_PLAIN     = 0
-pub const TOK_KEYWORD   = 1
-pub const TOK_TYPE      = 2
-pub const TOK_STRING    = 3
-pub const TOK_COMMENT   = 4
-pub const TOK_NUMBER    = 5
-pub const TOK_DECORATOR = 6
-pub const TOK_FUNC      = 7
-pub const TOK_PUNCT     = 8
+public const TOK_PLAIN     = 0
+public const TOK_KEYWORD   = 1
+public const TOK_TYPE      = 2
+public const TOK_STRING    = 3
+public const TOK_COMMENT   = 4
+public const TOK_NUMBER    = 5
+public const TOK_DECORATOR = 6
+public const TOK_FUNC      = 7
+public const TOK_PUNCT     = 8
 
-pub value class TokenSpan:
+public value class TokenSpan:
   start_ch: int
   end_ch: int
   kind: int
 
-pub detect_lang(filename: String) -> int:
+public detect_lang(filename: String) -> int:
   lower = filename.toLower()
   if lower.endsWith(".quds"):
     return LANG_QUDS
@@ -30,13 +30,13 @@ pub detect_lang(filename: String) -> int:
     return LANG_TOML
   return LANG_PLAIN
 
-pub lang_label(lang: int) -> String:
+public lang_label(lang: int) -> String:
   if lang == LANG_QUDS: return "Quds"
   if lang == LANG_C: return "C11"
   if lang == LANG_TOML: return "TOML"
   return "UTF-8"
 
-pub token_color(kind: int) -> int:
+public token_color(kind: int) -> int:
   if kind == TOK_KEYWORD:   return 0xC678DD
   if kind == TOK_TYPE:      return 0xE5C07B
   if kind == TOK_STRING:    return 0x98C379
@@ -63,7 +63,7 @@ is_hex_digit(cp: int) -> bool:
 
 is_quds_keyword(w: String) -> bool:
   return (w == "if" or w == "else" or w == "while" or w == "for" or w == "in" or
-          w == "return" or w == "var" or w == "const" or w == "pub" or w == "use" or
+          w == "return" or w == "var" or w == "const" or w == "public" or w == "use" or
           w == "as" or w == "class" or w == "value" or w == "sealed" or w == "interface" or
           w == "implements" or w == "match" or w == "unsafe" or w == "extern" or w == "header" or
           w == "defer" or w == "static" or w == "not" or w == "and" or w == "or" or
@@ -87,7 +87,7 @@ is_type_word(w: String) -> bool:
           w == "Arena" or w == "Mutex" or w == "Channel" or w == "Task" or w == "Future" or
           w == "int64_t" or w == "uint32_t" or w == "uint8_t" or w == "size_t" or w == "char")
 
-pub tokenize_line(line: String, lang: int) -> List<TokenSpan>:
+public tokenize_line(line: String, lang: int) -> List<TokenSpan>:
   var out: List<TokenSpan> = []
   n = line.charLength
   if n == 0:

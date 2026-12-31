@@ -109,7 +109,7 @@ draw_wave_widget(x: int, y: int, w: int, h: int) -> void:
   hal.rrect_outline(x, y, w, h, 5, 0x264866)
 
 @noalloc
-pub render_desktop(mx: int, my: int, clicked: bool) -> void:
+public render_desktop(mx: int, my: int, clicked: bool) -> void:
   w = hal.fb_w()
   h = hal.fb_h()
   draw_wallpaper(w, h)

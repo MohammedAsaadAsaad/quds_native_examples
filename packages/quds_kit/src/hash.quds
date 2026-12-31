@@ -1,6 +1,6 @@
 # quds_kit/hash — Fast non-cryptographic checksums (FNV-1a 64-bit & DJB2)
 
-pub fnv1a_64(data: String) -> u64:
+public fnv1a_64(data: String) -> u64:
   var h: u64 = 14695981039346656037 to u64
   prime: u64 = 1099511628211 to u64
   n = data.byteLength
@@ -9,7 +9,7 @@ pub fnv1a_64(data: String) -> u64:
     h = (h ^ b) * prime
   return h
 
-pub djb2_64(data: String) -> u64:
+public djb2_64(data: String) -> u64:
   var h: u64 = 5381 to u64
   n = data.byteLength
   for i in 0..<n:
@@ -36,7 +36,7 @@ hex_nibble(v: int) -> String:
   if v == 14: return "e"
   return "f"
 
-pub hex_u64(val: u64) -> String:
+public hex_u64(val: u64) -> String:
   var out = ""
   var shift = 60
   while shift >= 0:

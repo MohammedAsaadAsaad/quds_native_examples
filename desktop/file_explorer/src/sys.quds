@@ -98,7 +98,7 @@ extern "C" header "fe_platform.h":
 # Value Types
 # =========================================================================
 
-pub value class FileEntry:
+public value class FileEntry:
   name: String
   path: String
   ext: String
@@ -109,7 +109,7 @@ pub value class FileEntry:
   mtime_str: String
   perms_str: String
 
-pub value class DriveInfo:
+public value class DriveInfo:
   name: String
   path: String
   fs: String
@@ -117,12 +117,12 @@ pub value class DriveInfo:
   free_mb: int
   kind: int
 
-pub value class QuickPin:
+public value class QuickPin:
   name: String
   path: String
   kind: int
 
-pub value class ExplorerTab:
+public value class ExplorerTab:
   title: String
   path: String
   view_mode: int   # 0=Details, 1=Large Icons, 2=This PC
@@ -132,209 +132,209 @@ pub value class ExplorerTab:
 # Safe Wrappers
 # =========================================================================
 
-pub init(title: String, width: int, height: int) -> bool:
+public init(title: String, width: int, height: int) -> bool:
   unsafe:
     return fe_init(title, width, height)
 
-pub shutdown() -> void:
+public shutdown() -> void:
   unsafe:
     fe_shutdown()
 
-pub is_running() -> bool:
+public is_running() -> bool:
   unsafe:
     return fe_is_running()
 
-pub poll_events() -> void:
+public poll_events() -> void:
   unsafe:
     fe_poll_events()
 
-pub present() -> void:
+public present() -> void:
   unsafe:
     fe_present()
 
-pub sleep_ms(ms: int) -> void:
+public sleep_ms(ms: int) -> void:
   unsafe:
     fe_sleep_ms(ms)
 
-pub mark_first_frame() -> void:
+public mark_first_frame() -> void:
   unsafe:
     fe_mark_first_frame()
 
-pub save_bmp(path: String) -> bool:
+public save_bmp(path: String) -> bool:
   unsafe:
     return fe_save_bmp(path)
 
-pub width() -> int:
+public width() -> int:
   unsafe:
     return fe_width()
 
-pub height() -> int:
+public height() -> int:
   unsafe:
     return fe_height()
 
-pub mouse_x() -> int:
+public mouse_x() -> int:
   unsafe:
     return fe_mouse_x()
 
-pub mouse_y() -> int:
+public mouse_y() -> int:
   unsafe:
     return fe_mouse_y()
 
-pub mouse_clicked() -> bool:
+public mouse_clicked() -> bool:
   unsafe:
     return fe_mouse_clicked()
 
-pub mouse_double_clicked() -> bool:
+public mouse_double_clicked() -> bool:
   unsafe:
     return fe_mouse_double_clicked()
 
-pub mouse_right_clicked() -> bool:
+public mouse_right_clicked() -> bool:
   unsafe:
     return fe_mouse_right_clicked()
 
-pub wheel_delta() -> int:
+public wheel_delta() -> int:
   unsafe:
     return fe_wheel_delta()
 
-pub poll_key() -> int:
+public poll_key() -> int:
   unsafe:
     return fe_poll_key()
 
-pub has_input_event() -> bool:
+public has_input_event() -> bool:
   unsafe:
     return fe_has_input_event()
 
-pub platform_name() -> String:
+public platform_name() -> String:
   unsafe:
     return fe_platform_name()
 
-pub path_sep() -> String:
+public path_sep() -> String:
   unsafe:
     return fe_path_sep()
 
-pub font_name() -> String:
+public font_name() -> String:
   unsafe:
     return fe_font_name()
 
 # Drawing
-pub clear(rgb: int) -> void:
+public clear(rgb: int) -> void:
   unsafe:
     fe_clear(rgb)
 
-pub px(x: int, y: int, rgb: int) -> void:
+public px(x: int, y: int, rgb: int) -> void:
   unsafe:
     fe_px(x, y, rgb)
 
-pub rect(x: int, y: int, w: int, h: int, rgb: int) -> void:
+public rect(x: int, y: int, w: int, h: int, rgb: int) -> void:
   unsafe:
     fe_rect(x, y, w, h, rgb)
 
-pub rect_a(x: int, y: int, w: int, h: int, rgb: int, alpha: int) -> void:
+public rect_a(x: int, y: int, w: int, h: int, rgb: int, alpha: int) -> void:
   unsafe:
     fe_rect_a(x, y, w, h, rgb, alpha)
 
-pub rect_outline(x: int, y: int, w: int, h: int, rgb: int) -> void:
+public rect_outline(x: int, y: int, w: int, h: int, rgb: int) -> void:
   unsafe:
     fe_rect_outline(x, y, w, h, rgb)
 
-pub rrect(x: int, y: int, w: int, h: int, r: int, rgb: int) -> void:
+public rrect(x: int, y: int, w: int, h: int, r: int, rgb: int) -> void:
   unsafe:
     fe_rrect(x, y, w, h, r, rgb)
 
-pub rrect_a(x: int, y: int, w: int, h: int, r: int, rgb: int, alpha: int) -> void:
+public rrect_a(x: int, y: int, w: int, h: int, r: int, rgb: int, alpha: int) -> void:
   unsafe:
     fe_rrect_a(x, y, w, h, r, rgb, alpha)
 
-pub rrect_outline(x: int, y: int, w: int, h: int, r: int, rgb: int) -> void:
+public rrect_outline(x: int, y: int, w: int, h: int, r: int, rgb: int) -> void:
   unsafe:
     fe_rrect_outline(x, y, w, h, r, rgb)
 
-pub line(x0: int, y0: int, x1: int, y1: int, rgb: int, thickness: int) -> void:
+public line(x0: int, y0: int, x1: int, y1: int, rgb: int, thickness: int) -> void:
   unsafe:
     fe_line(x0, y0, x1, y1, rgb, thickness)
 
-pub circle_a(cx: int, cy: int, r: int, rgb: int, alpha: int) -> void:
+public circle_a(cx: int, cy: int, r: int, rgb: int, alpha: int) -> void:
   unsafe:
     fe_circle_a(cx, cy, r, rgb, alpha)
 
-pub clip_set(x: int, y: int, w: int, h: int) -> void:
+public clip_set(x: int, y: int, w: int, h: int) -> void:
   unsafe:
     fe_clip_set(x, y, w, h)
 
-pub clip_reset() -> void:
+public clip_reset() -> void:
   unsafe:
     fe_clip_reset()
 
-pub text(x: int, y: int, s: String, rgb: int, scale: int) -> void:
+public text(x: int, y: int, s: String, rgb: int, scale: int) -> void:
   unsafe:
     fe_text(x, y, s, rgb, scale)
 
-pub text_bold(x: int, y: int, s: String, rgb: int, scale: int) -> void:
+public text_bold(x: int, y: int, s: String, rgb: int, scale: int) -> void:
   unsafe:
     fe_text_bold(x, y, s, rgb, scale)
 
-pub text_width(s: String, scale: int) -> int:
+public text_width(s: String, scale: int) -> int:
   unsafe:
     return fe_text_width(s, scale)
 
 # Filesystem & OS Paths
-pub home_dir() -> String:
+public home_dir() -> String:
   unsafe:
     return fe_home_dir()
 
-pub default_dir() -> String:
+public default_dir() -> String:
   unsafe:
     return fe_default_dir()
 
-pub parent_path(path: String) -> String:
+public parent_path(path: String) -> String:
   unsafe:
     return fe_parent_path(path)
 
-pub join_path(dir: String, name: String) -> String:
+public join_path(dir: String, name: String) -> String:
   unsafe:
     return fe_join_path(dir, name)
 
-pub path_exists(path: String) -> bool:
+public path_exists(path: String) -> bool:
   unsafe:
     return fe_path_exists(path)
 
-pub path_is_dir(path: String) -> bool:
+public path_is_dir(path: String) -> bool:
   unsafe:
     return fe_path_is_dir(path)
 
-pub mkdir(path: String) -> bool:
+public mkdir(path: String) -> bool:
   unsafe:
     return fe_mkdir(path)
 
-pub rename_item(old_path: String, new_path: String) -> bool:
+public rename_item(old_path: String, new_path: String) -> bool:
   unsafe:
     return fe_rename_item(old_path, new_path)
 
-pub delete_item(path: String) -> bool:
+public delete_item(path: String) -> bool:
   unsafe:
     return fe_delete_item(path)
 
-pub copy_item(src_path: String, dst_path: String) -> bool:
+public copy_item(src_path: String, dst_path: String) -> bool:
   unsafe:
     return fe_copy_item(src_path, dst_path)
 
-pub move_item(src_path: String, dst_path: String) -> bool:
+public move_item(src_path: String, dst_path: String) -> bool:
   unsafe:
     return fe_move_item(src_path, dst_path)
 
-pub open_item(path: String) -> bool:
+public open_item(path: String) -> bool:
   unsafe:
     return fe_open_item(path)
 
-pub read_preview(path: String, max_bytes: int) -> String:
+public read_preview(path: String, max_bytes: int) -> String:
   unsafe:
     return fe_read_preview(path, max_bytes)
 
-pub dir_child_count(path: String) -> int:
+public dir_child_count(path: String) -> int:
   unsafe:
     return fe_dir_child_count(path)
 
-pub load_quick_access(mut out: List<QuickPin>) -> void:
+public load_quick_access(mut out: List<QuickPin>) -> void:
   out.clear()
   unsafe:
     fe_refresh_quick_access()
@@ -344,7 +344,7 @@ pub load_quick_access(mut out: List<QuickPin>) -> void:
       out.add(QuickPin(fe_qa_name(i), fe_qa_path(i), fe_qa_kind(i)))
       i = i + 1
 
-pub load_drives(mut out: List<DriveInfo>) -> void:
+public load_drives(mut out: List<DriveInfo>) -> void:
   out.clear()
   unsafe:
     fe_refresh_drives()
@@ -361,7 +361,7 @@ pub load_drives(mut out: List<DriveInfo>) -> void:
       ))
       i = i + 1
 
-pub load_dir(path: String, show_hidden: bool, mut out: List<FileEntry>) -> bool:
+public load_dir(path: String, show_hidden: bool, mut out: List<FileEntry>) -> bool:
   out.clear()
   unsafe:
     ok = fe_list_dir(path, show_hidden)
@@ -385,30 +385,30 @@ pub load_dir(path: String, show_hidden: bool, mut out: List<FileEntry>) -> bool:
     return true
 
 # Self telemetry
-pub refresh_self_metrics() -> void:
+public refresh_self_metrics() -> void:
   unsafe:
     fe_refresh_self_metrics()
 
-pub self_pid() -> int:
+public self_pid() -> int:
   unsafe:
     return fe_self_pid()
 
-pub self_rss_kb() -> int:
+public self_rss_kb() -> int:
   unsafe:
     return fe_self_rss_kb()
 
-pub self_hwm_kb() -> int:
+public self_hwm_kb() -> int:
   unsafe:
     return fe_self_hwm_kb()
 
-pub self_cpu_tenths() -> int:
+public self_cpu_tenths() -> int:
   unsafe:
     return fe_self_cpu_tenths()
 
-pub startup_ms() -> int:
+public startup_ms() -> int:
   unsafe:
     return fe_startup_ms()
 
-pub app_uptime_ms() -> int:
+public app_uptime_ms() -> int:
   unsafe:
     return fe_app_uptime_ms()

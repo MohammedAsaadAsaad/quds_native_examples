@@ -6,15 +6,15 @@ use alloc/buf as buf
 use std/fs as fs
 use crc32 as crc
 
-pub const PAGE_SIZE = 4096
-pub const MAGIC_HDR = 0x51444231
-pub const FORMAT_VERSION = 1
-pub const REC_MAGIC = 0xA55A
-pub const OP_PUT = 1
-pub const OP_DEL = 2
-pub const REC_HDR_LEN = 20
+public const PAGE_SIZE = 4096
+public const MAGIC_HDR = 0x51444231
+public const FORMAT_VERSION = 1
+public const REC_MAGIC = 0xA55A
+public const OP_PUT = 1
+public const OP_DEL = 2
+public const REC_HDR_LEN = 20
 
-pub value class DbStats:
+public value class DbStats:
   live_keys: int
   data_bytes: int
   wal_bytes: int
@@ -57,7 +57,7 @@ build_header_page(live_keys: int, total_ops: int, next_lsn: int, compactions: in
   buf.put_u32_le(page, 40, hdr_crc)
   return page
 
-pub class Database:
+public class Database:
   var data_path: String
   var wal_path: String
   var data_file: fs.File
@@ -389,7 +389,7 @@ pub class Database:
       is_open = false
     mtx.unlock()
 
-pub open(path: String) -> Result<Database, String>:
+public open(path: String) -> Result<Database, String>:
   wal_path = path + ".wal"
   df = fs.open(path, fs.OPEN_RDWR)?
   wf = fs.open(wal_path, fs.OPEN_RDWR)?

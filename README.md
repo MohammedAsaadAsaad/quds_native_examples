@@ -39,7 +39,7 @@
 |---|---|
 | [`packages/quds_db`](packages/quds_db) | محرك قاعدة بيانات مدمجة **100% بلغة قدس (0 سطر C)** بصفحات ثنائية (`4096 B`)، سجل معاملات `WAL` مع تحقق `CRC32` بدون Heap (`@noalloc`)، استرداد أعطال، ضغط ذري (`checkpoint`)، وأمان خيوط عبر `Mutex.lock/unlock` |
 | [`packages/quds_ui`](packages/quds_ui) | حزمة واجهات رسومية متعددة المنصات (X11/FreeType + Win32/GDI + خطوط النظام + تشكيل عربي/BiDi + عناصر Fluent Dark) مع توريث تلقائي لمكتبات المنصة عبر `[target.linux]` و `[target.windows]` |
-| [`packages/quds_kit`](packages/quds_kit) | حزمة قابلة لإعادة الاستخدام (`hash`, `http`, `text`) توضّح نظام الوحدات (`use ... as ...`) والتصدير الصريح (`pub`) |
+| [`packages/quds_kit`](packages/quds_kit) | حزمة قابلة لإعادة الاستخدام (`hash`, `http`, `text`) توضّح نظام الوحدات (`use ... as ...`) والتصدير الصريح (`public`) |
 
 ## التشغيل السريع
 

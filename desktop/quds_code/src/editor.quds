@@ -3,12 +3,12 @@
 use std/fs as fs
 use syntax as syn
 
-pub sealed EditOp:
+public sealed EditOp:
   ReplaceLine(line_idx: int, before: String, after: String, col_before: int, col_after: int)
   SplitLine(line_idx: int, before: String, left: String, right: String, col_before: int, col_after: int)
   MergeLine(line_idx: int, top_before: String, bot_before: String, merged: String, col_after: int)
 
-pub class Document:
+public class Document:
   var title: String
   var path: String
   var lang: int
@@ -21,7 +21,7 @@ pub class Document:
   var undo_stack: List<EditOp>
   var redo_stack: List<EditOp>
 
-pub basename(p: String) -> String:
+public basename(p: String) -> String:
   if p.byteLength == 0:
     return "untitled.quds"
   var idx = p.lastIndexOf("/")
@@ -32,7 +32,7 @@ pub basename(p: String) -> String:
     return p
   return p.slice(idx + 1, p.byteLength)
 
-pub split_lines(content: String) -> List<String>:
+public split_lines(content: String) -> List<String>:
   var out: List<String> = []
   n = content.byteLength
   if n == 0:
@@ -56,19 +56,19 @@ pub split_lines(content: String) -> List<String>:
     out.add("")
   return out
 
-pub doc_from_text(title: String, path: String, content: String) -> Document:
+public doc_from_text(title: String, path: String, content: String) -> Document:
   ls = split_lines(content)
   var u: List<EditOp> = []
   var r: List<EditOp> = []
   return Document(title, path, syn.detect_lang(title), false, ls, 0, 0, 0, 0, u, r)
 
-pub doc_open_file(path: String) -> Document:
+public doc_open_file(path: String) -> Document:
   title = basename(path)
   res = fs.read_text(path)
   content = res.unwrapOr("# Unable to read file: " + path + "\n")
   return doc_from_text(title, path, content)
 
-pub doc_to_text(doc: Document) -> String:
+public doc_to_text(doc: Document) -> String:
   var out = ""
   var i = 0
   while i < doc.lines.length:
@@ -78,7 +78,7 @@ pub doc_to_text(doc: Document) -> String:
     i = i + 1
   return out
 
-pub doc_save(doc: Document) -> bool:
+public doc_save(doc: Document) -> bool:
   if doc.path.byteLength == 0:
     return false
   res = fs.write_text(doc.path, doc_to_text(doc))
@@ -87,7 +87,7 @@ pub doc_save(doc: Document) -> bool:
     return true
   return false
 
-pub doc_clamp_cursor(doc: Document) -> void:
+public doc_clamp_cursor(doc: Document) -> void:
   if doc.lines.length == 0:
     doc.lines.add("")
   if doc.cur_line < 0:
@@ -107,7 +107,7 @@ push_undo(doc: Document, op: EditOp) -> void:
   doc.redo_stack.clear()
   doc.dirty = true
 
-pub doc_insert_str(doc: Document, text: String) -> void:
+public doc_insert_str(doc: Document, text: String) -> void:
   if text.byteLength == 0:
     return
   # Handle multi-line paste gracefully
@@ -133,7 +133,7 @@ pub doc_insert_str(doc: Document, text: String) -> void:
   doc.cur_col = new_col
   push_undo(doc, ReplaceLine(doc.cur_line, line, updated, col, new_col))
 
-pub doc_newline(doc: Document) -> void:
+public doc_newline(doc: Document) -> void:
   doc_clamp_cursor(doc)
   line = doc.lines[doc.cur_line]
   col = doc.cur_col
@@ -160,7 +160,7 @@ pub doc_newline(doc: Document) -> void:
   doc.cur_col = spaces
   push_undo(doc, SplitLine(old_line, line, left, new_right, col, spaces))
 
-pub doc_backspace(doc: Document) -> void:
+public doc_backspace(doc: Document) -> void:
   doc_clamp_cursor(doc)
   if doc.cur_col > 0:
     line = doc.lines[doc.cur_line]
@@ -182,7 +182,7 @@ pub doc_backspace(doc: Document) -> void:
     doc.cur_col = join_col
     push_undo(doc, MergeLine(top_idx, top, bot, merged, join_col))
 
-pub doc_delete(doc: Document) -> void:
+public doc_delete(doc: Document) -> void:
   doc_clamp_cursor(doc)
   line = doc.lines[doc.cur_line]
   clen = line.charLength
@@ -202,7 +202,7 @@ pub doc_delete(doc: Document) -> void:
     doc.lines.removeAt(top_idx + 1)
     push_undo(doc, MergeLine(top_idx, top, bot, merged, join_col))
 
-pub doc_undo(doc: Document) -> bool:
+public doc_undo(doc: Document) -> bool:
   if doc.undo_stack.length == 0:
     return false
   op = doc.undo_stack.pop()
@@ -231,7 +231,7 @@ pub doc_undo(doc: Document) -> bool:
   doc_clamp_cursor(doc)
   return true
 
-pub doc_redo(doc: Document) -> bool:
+public doc_redo(doc: Document) -> bool:
   if doc.redo_stack.length == 0:
     return false
   op = doc.redo_stack.pop()
@@ -260,7 +260,7 @@ pub doc_redo(doc: Document) -> bool:
   doc_clamp_cursor(doc)
   return true
 
-pub doc_count_matches(doc: Document, query: String) -> int:
+public doc_count_matches(doc: Document, query: String) -> int:
   if query.byteLength == 0:
     return 0
   lq = query.toLower()
@@ -278,7 +278,7 @@ pub doc_count_matches(doc: Document, query: String) -> int:
     i = i + 1
   return total
 
-pub doc_find_next(doc: Document, query: String) -> bool:
+public doc_find_next(doc: Document, query: String) -> bool:
   if query.byteLength == 0 or doc.lines.length == 0:
     return false
   lq = query.toLower()
@@ -297,7 +297,7 @@ pub doc_find_next(doc: Document, query: String) -> bool:
     off = off + 1
   return false
 
-pub doc_total_chars(doc: Document) -> int:
+public doc_total_chars(doc: Document) -> int:
   var c = 0
   var i = 0
   while i < doc.lines.length:

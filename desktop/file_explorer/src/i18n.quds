@@ -24,12 +24,12 @@ lookup_raw(raw: String, key: String) -> String:
     pos = line_end + 1
   return key
 
-pub tr(is_ar: bool, key: String) -> String:
+public tr(is_ar: bool, key: String) -> String:
   if is_ar:
     return lookup_raw(I18N_AR_RAW, key)
   return lookup_raw(I18N_EN_RAW, key)
 
-pub qa_display_name(is_ar: bool, name: String) -> String:
+public qa_display_name(is_ar: bool, name: String) -> String:
   if not is_ar:
     return name
   if name == "Home":
@@ -52,7 +52,7 @@ pub qa_display_name(is_ar: bool, name: String) -> String:
     return tr(true, "qa_winc")
   return name
 
-pub file_type_label(is_ar: bool, is_dir: bool, ext: String) -> String:
+public file_type_label(is_ar: bool, is_dir: bool, ext: String) -> String:
   if is_dir:
     return tr(is_ar, "type_folder")
   if ext == "quds":

@@ -5,40 +5,40 @@ use sys as sys
 # =========================================================================
 # Windows 11 Fluent Dark Mode Palette
 # =========================================================================
-pub const COL_BG           = 0x1B1B1D
-pub const COL_SIDEBAR      = 0x1F1F22
-pub const COL_SURFACE      = 0x242428
-pub const COL_SURFACE_ALT  = 0x28282D
-pub const COL_ELEVATED     = 0x2D2D33
-pub const COL_HOVER        = 0x33333A
-pub const COL_SELECT       = 0x1D374D
-pub const COL_BORDER       = 0x36363E
-pub const COL_BORDER_LIGHT = 0x45454F
+public const COL_BG           = 0x1B1B1D
+public const COL_SIDEBAR      = 0x1F1F22
+public const COL_SURFACE      = 0x242428
+public const COL_SURFACE_ALT  = 0x28282D
+public const COL_ELEVATED     = 0x2D2D33
+public const COL_HOVER        = 0x33333A
+public const COL_SELECT       = 0x1D374D
+public const COL_BORDER       = 0x36363E
+public const COL_BORDER_LIGHT = 0x45454F
 
-pub const COL_TEXT         = 0xF4F4F6
-pub const COL_TEXT_SUB     = 0xB2B2BC
-pub const COL_TEXT_MUTED   = 0x7E7E8A
+public const COL_TEXT         = 0xF4F4F6
+public const COL_TEXT_SUB     = 0xB2B2BC
+public const COL_TEXT_MUTED   = 0x7E7E8A
 
-pub const COL_ACCENT       = 0x60CDFF
-pub const COL_ACCENT_DIM   = 0x264D66
-pub const COL_CPU          = 0x4CC2FF
-pub const COL_MEM          = 0xB47CFF
-pub const COL_DISK         = 0x47D16C
-pub const COL_NET          = 0xF5A623
-pub const COL_DANGER       = 0xE8535B
-pub const COL_DANGER_BG    = 0x4A2226
-pub const COL_WARN         = 0xF5B742
-pub const COL_OK           = 0x47D16C
+public const COL_ACCENT       = 0x60CDFF
+public const COL_ACCENT_DIM   = 0x264D66
+public const COL_CPU          = 0x4CC2FF
+public const COL_MEM          = 0xB47CFF
+public const COL_DISK         = 0x47D16C
+public const COL_NET          = 0xF5A623
+public const COL_DANGER       = 0xE8535B
+public const COL_DANGER_BG    = 0x4A2226
+public const COL_WARN         = 0xF5B742
+public const COL_OK           = 0x47D16C
 
 # =========================================================================
 # Hit Testing & Heatmap Helpers
 # =========================================================================
 
-pub hit(mx: int, my: int, x: int, y: int, w: int, h: int) -> bool:
+public hit(mx: int, my: int, x: int, y: int, w: int, h: int) -> bool:
   return mx >= x and mx < (x + w) and my >= y and my < (y + h)
 
 # Windows Task Manager authentic amber heatmap fill for utilization cells (0..1000 tenths)
-pub heat_bg(tenths: int) -> int:
+public heat_bg(tenths: int) -> int:
   if tenths >= 600:
     return 0x8F4312
   if tenths >= 300:
@@ -49,7 +49,7 @@ pub heat_bg(tenths: int) -> int:
     return 0x3A2918
   return 0x2D251C
 
-pub heat_alpha(tenths: int) -> int:
+public heat_alpha(tenths: int) -> int:
   if tenths >= 600:
     return 225
   if tenths >= 300:
@@ -62,7 +62,7 @@ pub heat_alpha(tenths: int) -> int:
     return 80
   return 45
 
-pub mem_heat_tenths(mem_kb: int, total_mb: int) -> int:
+public mem_heat_tenths(mem_kb: int, total_mb: int) -> int:
   if total_mb <= 0:
     return 0
   # Scale relative to system RAM, boosted slightly so active apps show visible tiers
@@ -76,7 +76,7 @@ pub mem_heat_tenths(mem_kb: int, total_mb: int) -> int:
 # Vector Icons (Pure Quds Geometry)
 # =========================================================================
 
-pub draw_app_icon(x: int, y: int) -> void:
+public draw_app_icon(x: int, y: int) -> void:
   sys.rrect(x, y, 22, 22, 5, 0x164B73)
   sys.rrect_outline(x, y, 22, 22, 5, COL_ACCENT)
   # Pulse waveform inside icon
@@ -86,7 +86,7 @@ pub draw_app_icon(x: int, y: int) -> void:
   sys.line(x + 13, y + 16, x + 16, y + 10, COL_ACCENT, 2)
   sys.line(x + 16, y + 10, x + 19, y + 10, COL_ACCENT, 2)
 
-pub draw_nav_icon(tab: int, x: int, y: int, col: int) -> void:
+public draw_nav_icon(tab: int, x: int, y: int, col: int) -> void:
   if tab == 0:
     # Processes: 2x2 grid
     sys.rrect(x + 1, y + 1, 6, 6, 1, col)
@@ -124,7 +124,7 @@ pub draw_nav_icon(tab: int, x: int, y: int, col: int) -> void:
     sys.rect(x + 1, y + 12, 3, 2, col)
     sys.rect(x + 6, y + 12, 9, 2, col)
 
-pub draw_search_icon(x: int, y: int, col: int) -> void:
+public draw_search_icon(x: int, y: int, col: int) -> void:
   sys.rrect_outline(x, y, 10, 10, 5, col)
   sys.line(x + 8, y + 8, x + 13, y + 13, col, 2)
 
@@ -132,7 +132,7 @@ pub draw_search_icon(x: int, y: int, col: int) -> void:
 # Controls: Fluent Button, Badge, Scrollbar
 # =========================================================================
 
-pub draw_button(x: int, y: int, w: int, h: int, label: String, mx: int, my: int, enabled: bool, danger: bool) -> bool:
+public draw_button(x: int, y: int, w: int, h: int, label: String, mx: int, my: int, enabled: bool, danger: bool) -> bool:
   hovered = enabled and hit(mx, my, x, y, w, h)
   var bg = COL_ELEVATED
   var bdr = COL_BORDER_LIGHT
@@ -158,7 +158,7 @@ pub draw_button(x: int, y: int, w: int, h: int, label: String, mx: int, my: int,
   sys.text(tx, ty, label, fg, 1)
   return hovered
 
-pub draw_accent_button(x: int, y: int, w: int, h: int, label: String, mx: int, my: int) -> bool:
+public draw_accent_button(x: int, y: int, w: int, h: int, label: String, mx: int, my: int) -> bool:
   hovered = hit(mx, my, x, y, w, h)
   bg = if hovered: 0x74D5FF else: COL_ACCENT
   sys.rrect(x, y, w, h, 5, bg)
@@ -166,7 +166,7 @@ pub draw_accent_button(x: int, y: int, w: int, h: int, label: String, mx: int, m
   sys.text_bold(x + (w - tw) / 2, y + (h - 16) / 2, label, 0x101820, 1)
   return hovered
 
-pub draw_scrollbar(x: int, y: int, h: int, scroll_pos: int, visible_rows: int, total_rows: int) -> void:
+public draw_scrollbar(x: int, y: int, h: int, scroll_pos: int, visible_rows: int, total_rows: int) -> void:
   if total_rows <= visible_rows or total_rows <= 0:
     return
   sys.rrect(x, y, 6, h, 3, 0x202024)
@@ -185,7 +185,7 @@ pub draw_scrollbar(x: int, y: int, h: int, scroll_pos: int, visible_rows: int, t
 # Live Charts (60-sample Area Chart, Mini Sparklines, Per-Core Bars)
 # =========================================================================
 
-pub draw_area_chart(x: int, y: int, w: int, h: int, samples: List<int>, max_val: int, col: int, show_grid: bool) -> void:
+public draw_area_chart(x: int, y: int, w: int, h: int, samples: List<int>, max_val: int, col: int, show_grid: bool) -> void:
   # Dark recessed chart background
   sys.rrect(x, y, w, h, 4, 0x18181B)
 
@@ -249,7 +249,7 @@ pub draw_area_chart(x: int, y: int, w: int, h: int, samples: List<int>, max_val:
 
   sys.rrect_outline(x, y, w, h, 4, col)
 
-pub draw_sparkline(x: int, y: int, w: int, h: int, samples: List<int>, max_val: int, col: int) -> void:
+public draw_sparkline(x: int, y: int, w: int, h: int, samples: List<int>, max_val: int, col: int) -> void:
   sys.rrect(x, y, w, h, 3, 0x161619)
   n = samples.length
   if n >= 2 and max_val > 0:
@@ -277,7 +277,7 @@ pub draw_sparkline(x: int, y: int, w: int, h: int, samples: List<int>, max_val: 
     sys.clip_reset()
   sys.rrect_outline(x, y, w, h, 3, 0x3D3D48)
 
-pub draw_core_bars(x: int, y: int, w: int, h: int, core_count: int) -> void:
+public draw_core_bars(x: int, y: int, w: int, h: int, core_count: int) -> void:
   sys.rrect(x, y, w, h, 5, 0x1C1C20)
   sys.rrect_outline(x, y, w, h, 5, COL_BORDER)
   sys.text_bold(x + 12, y + 8, "Logical Processors ({core_count} cores)", COL_TEXT_SUB, 0)
@@ -318,7 +318,7 @@ pub draw_core_bars(x: int, y: int, w: int, h: int, core_count: int) -> void:
       sys.text(bx + 1, inner_y + inner_h + 2, "C{i}", COL_TEXT_MUTED, 0)
     i = i + 1
 
-pub draw_mem_composition(x: int, y: int, w: int, h: int, used_mb: int, cached_mb: int, total_mb: int) -> void:
+public draw_mem_composition(x: int, y: int, w: int, h: int, used_mb: int, cached_mb: int, total_mb: int) -> void:
   sys.rrect(x, y, w, h, 5, 0x1C1C20)
   sys.rrect_outline(x, y, w, h, 5, COL_BORDER)
   sys.text_bold(x + 12, y + 8, "Memory Composition", COL_TEXT_SUB, 0)
