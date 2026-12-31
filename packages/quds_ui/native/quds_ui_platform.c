@@ -21,6 +21,7 @@
 #include <windows.h>
 #include <windowsx.h>
 #else
+#include <X11/Xatom.h>
 #include <X11/Xlib.h>
 #include <X11/Xutil.h>
 #include <X11/keysym.h>
@@ -30,7 +31,8 @@
 #endif
 
 #define QUI_KEY_Q_SIZE    64
-#define QUI_GLYPH_CACHE_N 1024
+#define QUI_TEXT_Q_SIZE   64
+#define QUI_GLYPH_CACHE_N 2048
 
 #if !defined(_WIN32)
 typedef struct QuiGlyphSlot {
@@ -73,7 +75,18 @@ typedef struct QuiState {
     int     key_head;
     int     key_tail;
 
+    char    text_q[QUI_TEXT_Q_SIZE][8];
+    int     text_head;
+    int     text_tail;
+
+    bool    mod_ctrl;
+    bool    mod_shift;
+
+    char   *clip_buf;
+    size_t  clip_len;
+
     char font_name[128];
+    char mono_font_name[128];
 
 #if defined(_WIN32)
     HWND       hwnd;
@@ -82,6 +95,7 @@ typedef struct QuiState {
     HBITMAP    dib_bmp;
     HBITMAP    old_bmp;
     HFONT      fonts[6];
+    HFONT      mono_fonts[6];
     BITMAPINFO bmi;
 #else
     Display *dpy;
@@ -89,10 +103,16 @@ typedef struct QuiState {
     GC       gc;
     XImage  *ximg;
     Atom     wm_delete;
+    Atom     atom_clipboard;
+    Atom     atom_utf8;
+    Atom     atom_targets;
+    Atom     atom_prop;
 
     FT_Library ft_lib;
     FT_Face    ft_reg;
     FT_Face    ft_bold;
+    FT_Face    ft_mono;
+    FT_Face    ft_mono_bold;
     QuiGlyphSlot glyph_cache[QUI_GLYPH_CACHE_N];
 #endif
 } QuiState;
@@ -361,12 +381,67 @@ static void qui_push_key(int64_t k) {
     g_qui.had_input_event = true;
 }
 
+static void qui_push_utf8_cp(uint32_t cp) {
+    if (cp < 32 || cp == 127 || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)) return;
+    int next = (g_qui.text_tail + 1) % QUI_TEXT_Q_SIZE;
+    if (next == g_qui.text_head) return;
+    char *dst = g_qui.text_q[g_qui.text_tail];
+    if (cp < 0x80) {
+        dst[0] = (char)cp; dst[1] = '\0';
+    } else if (cp < 0x800) {
+        dst[0] = (char)(0xC0 | (cp >> 6));
+        dst[1] = (char)(0x80 | (cp & 0x3F));
+        dst[2] = '\0';
+    } else if (cp < 0x10000) {
+        dst[0] = (char)(0xE0 | (cp >> 12));
+        dst[1] = (char)(0x80 | ((cp >> 6) & 0x3F));
+        dst[2] = (char)(0x80 | (cp & 0x3F));
+        dst[3] = '\0';
+    } else {
+        dst[0] = (char)(0xF0 | (cp >> 18));
+        dst[1] = (char)(0x80 | ((cp >> 12) & 0x3F));
+        dst[2] = (char)(0x80 | ((cp >> 6) & 0x3F));
+        dst[3] = (char)(0x80 | (cp & 0x3F));
+        dst[4] = '\0';
+    }
+    g_qui.text_tail = next;
+    g_qui.had_input_event = true;
+}
+
 #if defined(_WIN32)
 static void utf8_to_wide(const char *s, wchar_t *wout, int wcap) {
     if (!wout || wcap <= 0) return;
     if (!s || !s[0]) { wout[0] = 0; return; }
     int n = MultiByteToWideChar(CP_UTF8, 0, s, -1, wout, wcap);
     if (n <= 0) wout[0] = 0;
+}
+
+static bool win_resize_surface(int nw, int nh) {
+    if (nw < 240) nw = 240;
+    if (nh < 160) nh = 160;
+    if (nw == g_qui.width && nh == g_qui.height && g_qui.pixels) return true;
+    if (!g_qui.mem_dc) return false;
+    BITMAPINFO nbmi;
+    memset(&nbmi, 0, sizeof(nbmi));
+    nbmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    nbmi.bmiHeader.biWidth = nw;
+    nbmi.bmiHeader.biHeight = -nh;
+    nbmi.bmiHeader.biPlanes = 1;
+    nbmi.bmiHeader.biBitCount = 32;
+    nbmi.bmiHeader.biCompression = BI_RGB;
+    void *bits = NULL;
+    HBITMAP nbmp = CreateDIBSection(g_qui.mem_dc, &nbmi, DIB_RGB_COLORS, &bits, NULL, 0);
+    if (!nbmp || !bits) return false;
+    SelectObject(g_qui.mem_dc, nbmp);
+    if (g_qui.dib_bmp) DeleteObject(g_qui.dib_bmp);
+    g_qui.dib_bmp = nbmp;
+    g_qui.bmi = nbmi;
+    g_qui.pixels = (uint32_t *)bits;
+    g_qui.width = nw;
+    g_qui.height = nh;
+    g_qui.clip_x0 = 0; g_qui.clip_y0 = 0;
+    g_qui.clip_x1 = nw; g_qui.clip_y1 = nh;
+    return true;
 }
 
 static LRESULT CALLBACK qui_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
@@ -376,6 +451,15 @@ static LRESULT CALLBACK qui_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             g_qui.running = false;
             PostQuitMessage(0);
             return 0;
+        case WM_SIZE: {
+            int nw = LOWORD(lp);
+            int nh = HIWORD(lp);
+            if (nw > 0 && nh > 0) {
+                win_resize_surface(nw, nh);
+                g_qui.had_input_event = true;
+            }
+            return 0;
+        }
         case WM_MOUSEMOVE:
             g_qui.mouse_x = GET_X_LPARAM(lp);
             g_qui.mouse_y = GET_Y_LPARAM(lp);
@@ -422,65 +506,97 @@ static LRESULT CALLBACK qui_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             g_qui.wheel_delta += (GET_WHEEL_DELTA_WPARAM(wp) > 0) ? 1 : -1;
             g_qui.had_input_event = true;
             return 0;
-        case WM_KEYDOWN:
+        case WM_KEYDOWN: {
+            bool ctrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
+            bool shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
+            g_qui.mod_ctrl = ctrl;
+            g_qui.mod_shift = shift;
+            if (ctrl && wp >= 'A' && wp <= 'Z') {
+                qui_push_key(2000 + (int64_t)(wp - 'A' + 'a'));
+                return 0;
+            }
             if (wp == VK_ESCAPE) qui_push_key(27);
             else if (wp == VK_RETURN) qui_push_key(13);
             else if (wp == VK_BACK) qui_push_key(8);
+            else if (wp == VK_TAB) qui_push_key(9);
             else if (wp == VK_UP) qui_push_key(1001);
             else if (wp == VK_DOWN) qui_push_key(1002);
             else if (wp == VK_PRIOR) qui_push_key(1003);
             else if (wp == VK_NEXT) qui_push_key(1004);
             else if (wp == VK_LEFT) qui_push_key(1005);
             else if (wp == VK_RIGHT) qui_push_key(1006);
+            else if (wp == VK_HOME) qui_push_key(1007);
+            else if (wp == VK_END) qui_push_key(1008);
             else if (wp == VK_F2) qui_push_key(1010);
             else if (wp == VK_F5) qui_push_key(1011);
             else if (wp == VK_DELETE) qui_push_key(1012);
             return 0;
+        }
         case WM_CHAR:
-            if (wp >= 32 && wp <= 126) qui_push_key((int64_t)wp);
+            if ((GetKeyState(VK_CONTROL) & 0x8000) == 0 && wp >= 32) {
+                if (wp <= 126) qui_push_key((int64_t)wp);
+                qui_push_utf8_cp((uint32_t)wp);
+            }
             return 0;
         default:
             return DefWindowProcW(hwnd, msg, wp, lp);
     }
 }
 
-static void win_init_fonts(void) {
-    /* Pick best available host OS TrueType font with Arabic + Latin support */
-    const wchar_t *candidates[] = { L"Segoe UI", L"DejaVu Sans", L"Tahoma", L"Arial" };
-    const char *cnames[] = { "Segoe UI (Win32 GDI)", "DejaVu Sans (Win32 GDI)", "Tahoma (Win32 GDI)", "Arial (Win32 GDI)" };
-    const wchar_t *chosen = L"DejaVu Sans";
-    snprintf(g_qui.font_name, sizeof(g_qui.font_name), "Win32 Host Font");
-
-    for (int c = 0; c < 4; c++) {
+static const wchar_t *win_pick_family(const wchar_t *const *cands, const char *const *cnames, int count,
+                                      DWORD pitch, char *out_name, size_t out_sz) {
+    const wchar_t *chosen = cands[count - 1];
+    snprintf(out_name, out_sz, "%s", cnames[count - 1]);
+    for (int c = 0; c < count; c++) {
         HFONT tf = CreateFontW(-14, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
                                DEFAULT_CHARSET, OUT_TT_PRECIS, CLIP_DEFAULT_PRECIS,
-                               ANTIALIASED_QUALITY, DEFAULT_PITCH | FF_SWISS, candidates[c]);
+                               ANTIALIASED_QUALITY, pitch, cands[c]);
         if (tf) {
             HGDIOBJ old = SelectObject(g_qui.mem_dc, tf);
             wchar_t face[64] = {0};
             GetTextFaceW(g_qui.mem_dc, 64, face);
             SelectObject(g_qui.mem_dc, old);
             DeleteObject(tf);
-            if (_wcsicmp(face, candidates[c]) == 0) {
-                chosen = candidates[c];
-                snprintf(g_qui.font_name, sizeof(g_qui.font_name), "%s", cnames[c]);
+            if (_wcsicmp(face, cands[c]) == 0) {
+                chosen = cands[c];
+                snprintf(out_name, out_sz, "%s", cnames[c]);
                 break;
             }
         }
     }
+    return chosen;
+}
+
+static void win_init_fonts(void) {
+    const wchar_t *ui_cands[] = { L"Segoe UI", L"DejaVu Sans", L"Tahoma", L"Arial" };
+    const char *ui_names[] = { "Segoe UI (Win32 GDI)", "DejaVu Sans (Win32 GDI)", "Tahoma (Win32 GDI)", "Arial (Win32 GDI)" };
+    const wchar_t *ui_fam = win_pick_family(ui_cands, ui_names, 4, DEFAULT_PITCH | FF_SWISS,
+                                            g_qui.font_name, sizeof(g_qui.font_name));
+
+    const wchar_t *mono_cands[] = { L"Cascadia Mono", L"Consolas", L"DejaVu Sans Mono", L"Courier New" };
+    const char *mono_names[] = { "Cascadia Mono (Win32)", "Consolas (Win32)", "DejaVu Sans Mono (Win32)", "Courier New (Win32)" };
+    const wchar_t *mono_fam = win_pick_family(mono_cands, mono_names, 4, FIXED_PITCH | FF_MODERN,
+                                              g_qui.mono_font_name, sizeof(g_qui.mono_font_name));
 
     int heights[3] = { -11, -13, -20 };
+    int mono_h[3]  = { -12, -14, -18 };
     for (int sc = 0; sc < 3; sc++) {
         g_qui.fonts[sc * 2 + 0] = CreateFontW(
             heights[sc], 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
             DEFAULT_CHARSET, OUT_TT_PRECIS, CLIP_DEFAULT_PRECIS,
-            ANTIALIASED_QUALITY, DEFAULT_PITCH | FF_SWISS, chosen
-        );
+            ANTIALIASED_QUALITY, DEFAULT_PITCH | FF_SWISS, ui_fam);
         g_qui.fonts[sc * 2 + 1] = CreateFontW(
             heights[sc], 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE,
             DEFAULT_CHARSET, OUT_TT_PRECIS, CLIP_DEFAULT_PRECIS,
-            ANTIALIASED_QUALITY, DEFAULT_PITCH | FF_SWISS, chosen
-        );
+            ANTIALIASED_QUALITY, DEFAULT_PITCH | FF_SWISS, ui_fam);
+        g_qui.mono_fonts[sc * 2 + 0] = CreateFontW(
+            mono_h[sc], 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+            DEFAULT_CHARSET, OUT_TT_PRECIS, CLIP_DEFAULT_PRECIS,
+            ANTIALIASED_QUALITY, FIXED_PITCH | FF_MODERN, mono_fam);
+        g_qui.mono_fonts[sc * 2 + 1] = CreateFontW(
+            mono_h[sc], 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE,
+            DEFAULT_CHARSET, OUT_TT_PRECIS, CLIP_DEFAULT_PRECIS,
+            ANTIALIASED_QUALITY, FIXED_PITCH | FF_MODERN, mono_fam);
     }
 }
 
@@ -517,7 +633,7 @@ static bool backend_open(const char *title) {
     RegisterClassW(&wc);
 
     RECT rc = {0, 0, g_qui.width, g_qui.height};
-    DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
+    DWORD style = WS_OVERLAPPEDWINDOW;
     AdjustWindowRect(&rc, style, FALSE);
 
     wchar_t wtitle[256];
@@ -537,6 +653,13 @@ static bool backend_open(const char *title) {
     return true;
 }
 
+static void backend_set_title(const char *title) {
+    if (!g_qui.hwnd || !title) return;
+    wchar_t wt[256];
+    utf8_to_wide(title, wt, 256);
+    SetWindowTextW(g_qui.hwnd, wt);
+}
+
 static void backend_poll(void) {
     MSG msg;
     while (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE)) {
@@ -547,6 +670,8 @@ static void backend_poll(void) {
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
     }
+    g_qui.mod_ctrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
+    g_qui.mod_shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
 }
 
 static void backend_present(void) {
@@ -565,6 +690,7 @@ static void backend_close(void) {
 static void backend_free_surface(void) {
     for (int i = 0; i < 6; i++) {
         if (g_qui.fonts[i]) { DeleteObject(g_qui.fonts[i]); g_qui.fonts[i] = NULL; }
+        if (g_qui.mono_fonts[i]) { DeleteObject(g_qui.mono_fonts[i]); g_qui.mono_fonts[i] = NULL; }
     }
     if (g_qui.mem_dc) {
         if (g_qui.old_bmp) SelectObject(g_qui.mem_dc, g_qui.old_bmp);
@@ -578,13 +704,13 @@ static void backend_free_surface(void) {
     g_qui.pixels = NULL;
 }
 
-static HFONT win_pick_font(int64_t scale, bool bold) {
+static HFONT win_pick_font(int64_t scale, bool bold, bool mono) {
     int idx = (scale <= 0) ? 0 : ((scale >= 2) ? 4 : 2);
     if (bold) idx += 1;
-    return g_qui.fonts[idx];
+    return mono ? g_qui.mono_fonts[idx] : g_qui.fonts[idx];
 }
 
-static void draw_text_impl(int64_t x, int64_t y, QudsString text, int64_t rgb, int64_t scale, bool bold) {
+static void draw_text_mode(int64_t x, int64_t y, QudsString text, int64_t rgb, int64_t scale, bool bold, bool mono) {
     if (!g_qui.mem_dc) return;
     const char *s = quds_str_data(&text);
     int64_t len = quds_str_len(text);
@@ -597,7 +723,7 @@ static void draw_text_impl(int64_t x, int64_t y, QudsString text, int64_t rgb, i
     wchar_t wbuf[512];
     for (int i = 0; i < n; i++) wbuf[i] = (wchar_t)(vis[i] <= 0xFFFF ? vis[i] : '?');
 
-    HFONT f = win_pick_font(scale, bold);
+    HFONT f = win_pick_font(scale, bold, mono);
     HGDIOBJ old = SelectObject(g_qui.mem_dc, f);
     uint32_t r = (uint32_t)((rgb >> 16) & 0xFF);
     uint32_t g = (uint32_t)((rgb >>  8) & 0xFF);
@@ -609,7 +735,7 @@ static void draw_text_impl(int64_t x, int64_t y, QudsString text, int64_t rgb, i
     SelectObject(g_qui.mem_dc, old);
 }
 
-int64_t qui_text_width(QudsString text, int64_t scale) {
+static int64_t measure_text_mode(QudsString text, int64_t scale, bool mono) {
     if (!g_qui.mem_dc) return 0;
     const char *s = quds_str_data(&text);
     int64_t len = quds_str_len(text);
@@ -621,12 +747,90 @@ int64_t qui_text_width(QudsString text, int64_t scale) {
     wchar_t wbuf[512];
     for (int i = 0; i < n; i++) wbuf[i] = (wchar_t)(vis[i] <= 0xFFFF ? vis[i] : '?');
 
-    HGDIOBJ old = SelectObject(g_qui.mem_dc, win_pick_font(scale, false));
+    HGDIOBJ old = SelectObject(g_qui.mem_dc, win_pick_font(scale, false, mono));
     SIZE sz;
     sz.cx = 0;
     GetTextExtentPoint32W(g_qui.mem_dc, wbuf, n, &sz);
     SelectObject(g_qui.mem_dc, old);
     return (int64_t)sz.cx;
+}
+
+static void draw_text_impl(int64_t x, int64_t y, QudsString text, int64_t rgb, int64_t scale, bool bold) {
+    draw_text_mode(x, y, text, rgb, scale, bold, false);
+}
+
+int64_t qui_text_width(QudsString text, int64_t scale) {
+    return measure_text_mode(text, scale, false);
+}
+
+void qui_code_text(int64_t x, int64_t y, QudsString text, int64_t rgb, int64_t scale) {
+    draw_text_mode(x, y, text, rgb, scale, false, true);
+}
+
+void qui_code_text_bold(int64_t x, int64_t y, QudsString text, int64_t rgb, int64_t scale) {
+    draw_text_mode(x, y, text, rgb, scale, true, true);
+}
+
+int64_t qui_code_text_width(QudsString text, int64_t scale) {
+    return measure_text_mode(text, scale, true);
+}
+
+QudsString qui_clipboard_get(void) {
+    if (OpenClipboard(g_qui.hwnd)) {
+        HANDLE h = GetClipboardData(CF_UNICODETEXT);
+        if (h) {
+            const wchar_t *ws = (const wchar_t *)GlobalLock(h);
+            if (ws) {
+                int need = WideCharToMultiByte(CP_UTF8, 0, ws, -1, NULL, 0, NULL, NULL);
+                QudsString out = quds_str_lit("", 0);
+                if (need > 1) {
+                    char *buf = (char *)malloc((size_t)need);
+                    if (buf) {
+                        WideCharToMultiByte(CP_UTF8, 0, ws, -1, buf, need, NULL, NULL);
+                        out = quds_str_from_utf8(buf, (int64_t)(need - 1));
+                        free(buf);
+                    }
+                }
+                GlobalUnlock(h);
+                CloseClipboard();
+                return out;
+            }
+        }
+        CloseClipboard();
+    }
+    if (g_qui.clip_buf && g_qui.clip_len > 0) {
+        return quds_str_from_utf8(g_qui.clip_buf, (int64_t)g_qui.clip_len);
+    }
+    return quds_str_lit("", 0);
+}
+
+bool qui_clipboard_set(QudsString text) {
+    const char *s = quds_str_data(&text);
+    int64_t len = quds_str_len(text);
+    free(g_qui.clip_buf);
+    g_qui.clip_buf = (char *)malloc((size_t)len + 1);
+    if (g_qui.clip_buf) {
+        if (len > 0) memcpy(g_qui.clip_buf, s, (size_t)len);
+        g_qui.clip_buf[len] = '\0';
+        g_qui.clip_len = (size_t)len;
+    }
+    if (!OpenClipboard(g_qui.hwnd)) return true;
+    EmptyClipboard();
+    int wlen = MultiByteToWideChar(CP_UTF8, 0, s, (int)len, NULL, 0);
+    HGLOBAL hg = GlobalAlloc(GMEM_MOVEABLE, (size_t)(wlen + 1) * sizeof(wchar_t));
+    if (hg) {
+        wchar_t *wd = (wchar_t *)GlobalLock(hg);
+        if (wd) {
+            if (wlen > 0) MultiByteToWideChar(CP_UTF8, 0, s, (int)len, wd, wlen);
+            wd[wlen] = 0;
+            GlobalUnlock(hg);
+            SetClipboardData(CF_UNICODETEXT, hg);
+        } else {
+            GlobalFree(hg);
+        }
+    }
+    CloseClipboard();
+    return true;
 }
 
 #else
@@ -662,6 +866,7 @@ static bool backend_init_surface(void) {
     if (!g_qui.pixels) return false;
 
     snprintf(g_qui.font_name, sizeof(g_qui.font_name), "Linux Host Font");
+    snprintf(g_qui.mono_font_name, sizeof(g_qui.mono_font_name), "Linux Host Mono");
     if (FT_Init_FreeType(&g_qui.ft_lib) == 0) {
         char reg_path[512] = {0}, bold_path[512] = {0}, fam[64] = {0};
         if (!find_host_font_file("DejaVu Sans:lang=ar", reg_path, sizeof(reg_path), fam, sizeof(fam))) {
@@ -677,6 +882,23 @@ static bool backend_init_surface(void) {
             FT_New_Face(g_qui.ft_lib, bold_path, 0, &g_qui.ft_bold);
         }
         if (!g_qui.ft_bold) g_qui.ft_bold = g_qui.ft_reg;
+
+        char m_path[512] = {0}, mb_path[512] = {0}, mfam[64] = {0};
+        if (!find_host_font_file("DejaVu Sans Mono", m_path, sizeof(m_path), mfam, sizeof(mfam))) {
+            find_host_font_file("monospace", m_path, sizeof(m_path), mfam, sizeof(mfam));
+        }
+        if (!find_host_font_file("DejaVu Sans Mono:bold", mb_path, sizeof(mb_path), NULL, 0)) {
+            find_host_font_file("monospace:bold", mb_path, sizeof(mb_path), NULL, 0);
+        }
+        if (m_path[0] && FT_New_Face(g_qui.ft_lib, m_path, 0, &g_qui.ft_mono) == 0) {
+            snprintf(g_qui.mono_font_name, sizeof(g_qui.mono_font_name), "%s (FreeType)", mfam[0] ? mfam : "Host Mono");
+        } else {
+            g_qui.ft_mono = g_qui.ft_reg;
+        }
+        if (mb_path[0]) {
+            FT_New_Face(g_qui.ft_lib, mb_path, 0, &g_qui.ft_mono_bold);
+        }
+        if (!g_qui.ft_mono_bold) g_qui.ft_mono_bold = g_qui.ft_mono;
     }
     return true;
 }
@@ -687,8 +909,12 @@ static void backend_free_surface(void) {
         g_qui.glyph_cache[i].alpha = NULL;
         g_qui.glyph_cache[i].used = false;
     }
+    if (g_qui.ft_mono_bold && g_qui.ft_mono_bold != g_qui.ft_mono && g_qui.ft_mono_bold != g_qui.ft_reg) FT_Done_Face(g_qui.ft_mono_bold);
+    if (g_qui.ft_mono && g_qui.ft_mono != g_qui.ft_reg) FT_Done_Face(g_qui.ft_mono);
     if (g_qui.ft_bold && g_qui.ft_bold != g_qui.ft_reg) FT_Done_Face(g_qui.ft_bold);
     if (g_qui.ft_reg) FT_Done_Face(g_qui.ft_reg);
+    g_qui.ft_mono_bold = NULL;
+    g_qui.ft_mono = NULL;
     g_qui.ft_bold = NULL;
     g_qui.ft_reg = NULL;
     if (g_qui.ft_lib) { FT_Done_FreeType(g_qui.ft_lib); g_qui.ft_lib = NULL; }
@@ -696,9 +922,9 @@ static void backend_free_surface(void) {
     g_qui.pixels = NULL;
 }
 
-static const QuiGlyphSlot *ft_get_glyph(uint32_t cp, int64_t scale, bool bold) {
+static const QuiGlyphSlot *ft_get_glyph(uint32_t cp, int64_t scale, bool bold, bool mono) {
     int sc = (scale <= 0) ? 0 : ((scale >= 2) ? 2 : 1);
-    uint32_t key = (cp << 4) | ((uint32_t)sc << 1) | (bold ? 1U : 0U);
+    uint32_t key = (cp << 5) | (mono ? 16U : 0U) | ((uint32_t)sc << 1) | (bold ? 1U : 0U);
     uint32_t idx = (key * 2654435761U) & (QUI_GLYPH_CACHE_N - 1);
 
     for (int probe = 0; probe < 8; probe++) {
@@ -716,10 +942,22 @@ static const QuiGlyphSlot *ft_get_glyph(uint32_t cp, int64_t scale, bool bold) {
     slot->key = key;
     slot->used = true;
 
-    FT_Face face = (bold && g_qui.ft_bold) ? g_qui.ft_bold : g_qui.ft_reg;
+    FT_Face primary = mono
+        ? ((bold && g_qui.ft_mono_bold) ? g_qui.ft_mono_bold : g_qui.ft_mono)
+        : ((bold && g_qui.ft_bold) ? g_qui.ft_bold : g_qui.ft_reg);
+    FT_Face fallback = (bold && g_qui.ft_bold) ? g_qui.ft_bold : g_qui.ft_reg;
+    FT_Face face = primary;
+    if (!face) face = fallback;
     if (!face) return slot;
 
-    FT_UInt px_h = (sc == 0) ? 11 : ((sc == 2) ? 20 : 13);
+    /* Fallback to UI Arabic-capable face when a glyph (e.g. Arabic) is absent from mono face */
+    if (mono && fallback && FT_Get_Char_Index(face, (FT_ULong)cp) == 0 && FT_Get_Char_Index(fallback, (FT_ULong)cp) != 0) {
+        face = fallback;
+    }
+
+    FT_UInt px_h = mono
+        ? ((sc == 0) ? 12 : ((sc == 2) ? 18 : 14))
+        : ((sc == 0) ? 11 : ((sc == 2) ? 20 : 13));
     FT_Set_Pixel_Sizes(face, 0, px_h);
     if (FT_Load_Char(face, (FT_ULong)cp, FT_LOAD_RENDER) != 0) return slot;
 
@@ -746,7 +984,7 @@ static const QuiGlyphSlot *ft_get_glyph(uint32_t cp, int64_t scale, bool bold) {
 static inline uint32_t blend_px(uint32_t dst, uint32_t src, uint32_t a);
 static inline void put_px_blend(int x, int y, uint32_t c, uint32_t a);
 
-static void draw_text_impl(int64_t x, int64_t y, QudsString text, int64_t rgb, int64_t scale, bool bold) {
+static void draw_text_mode(int64_t x, int64_t y, QudsString text, int64_t rgb, int64_t scale, bool bold, bool mono) {
     if (!g_qui.pixels || !g_qui.ft_reg) return;
     const char *s = quds_str_data(&text);
     int64_t len = quds_str_len(text);
@@ -757,12 +995,14 @@ static void draw_text_impl(int64_t x, int64_t y, QudsString text, int64_t rgb, i
     if (n <= 0) return;
 
     uint32_t c = (uint32_t)(rgb & 0x00FFFFFF);
-    int baseline = (scale <= 0) ? 10 : ((scale >= 2) ? 18 : 12);
+    int baseline = mono
+        ? ((scale <= 0) ? 11 : ((scale >= 2) ? 16 : 13))
+        : ((scale <= 0) ? 10 : ((scale >= 2) ? 18 : 12));
     int pen_x = (int)x;
     int pen_y = (int)y + baseline;
 
     for (int i = 0; i < n; i++) {
-        const QuiGlyphSlot *g = ft_get_glyph(vis[i], scale, bold);
+        const QuiGlyphSlot *g = ft_get_glyph(vis[i], scale, bold, mono);
         if (g->alpha && g->w > 0 && g->h > 0) {
             int gx0 = pen_x + (int)g->left;
             int gy0 = pen_y - (int)g->top;
@@ -779,7 +1019,7 @@ static void draw_text_impl(int64_t x, int64_t y, QudsString text, int64_t rgb, i
     }
 }
 
-int64_t qui_text_width(QudsString text, int64_t scale) {
+static int64_t measure_text_mode(QudsString text, int64_t scale, bool mono) {
     if (!g_qui.ft_reg) return 0;
     const char *s = quds_str_data(&text);
     int64_t len = quds_str_len(text);
@@ -789,10 +1029,64 @@ int64_t qui_text_width(QudsString text, int64_t scale) {
     int n = shape_and_bidi_visual(s, len, vis, 512);
     int64_t w = 0;
     for (int i = 0; i < n; i++) {
-        const QuiGlyphSlot *g = ft_get_glyph(vis[i], scale, false);
+        const QuiGlyphSlot *g = ft_get_glyph(vis[i], scale, false, mono);
         w += (int64_t)g->adv;
     }
     return w;
+}
+
+static void draw_text_impl(int64_t x, int64_t y, QudsString text, int64_t rgb, int64_t scale, bool bold) {
+    draw_text_mode(x, y, text, rgb, scale, bold, false);
+}
+
+int64_t qui_text_width(QudsString text, int64_t scale) {
+    return measure_text_mode(text, scale, false);
+}
+
+void qui_code_text(int64_t x, int64_t y, QudsString text, int64_t rgb, int64_t scale) {
+    draw_text_mode(x, y, text, rgb, scale, false, true);
+}
+
+void qui_code_text_bold(int64_t x, int64_t y, QudsString text, int64_t rgb, int64_t scale) {
+    draw_text_mode(x, y, text, rgb, scale, true, true);
+}
+
+int64_t qui_code_text_width(QudsString text, int64_t scale) {
+    return measure_text_mode(text, scale, true);
+}
+
+static void x11_resize_surface(int nw, int nh) {
+    if (nw < 240) nw = 240;
+    if (nh < 160) nh = 160;
+    if (nw == g_qui.width && nh == g_qui.height) return;
+    uint32_t *npix = (uint32_t *)calloc((size_t)nw * (size_t)nh, sizeof(uint32_t));
+    if (!npix) return;
+    if (g_qui.ximg) {
+        g_qui.ximg->data = NULL;
+        XDestroyImage(g_qui.ximg);
+        g_qui.ximg = NULL;
+    }
+    free(g_qui.pixels);
+    g_qui.pixels = npix;
+    g_qui.width = nw;
+    g_qui.height = nh;
+    g_qui.clip_x0 = 0; g_qui.clip_y0 = 0;
+    g_qui.clip_x1 = nw; g_qui.clip_y1 = nh;
+    if (g_qui.dpy) {
+        int scr = DefaultScreen(g_qui.dpy);
+        Visual *vis = DefaultVisual(g_qui.dpy, scr);
+        int depth = DefaultDepth(g_qui.dpy, scr);
+        g_qui.ximg = XCreateImage(g_qui.dpy, vis, (unsigned int)depth, ZPixmap, 0,
+                                  (char *)g_qui.pixels, (unsigned int)nw, (unsigned int)nh, 32, 0);
+    }
+}
+
+static uint32_t x11_keysym_to_unicode(KeySym ks) {
+    if (ks >= 0x0020 && ks <= 0x007E) return (uint32_t)ks;
+    if ((ks & 0xFF000000UL) == 0x01000000UL) return (uint32_t)(ks & 0x00FFFFFFUL);
+    /* X11 Arabic KeySym block (0x05A0..0x05FF -> Unicode U+0600..U+065F) */
+    if (ks >= 0x05A0 && ks <= 0x05FF) return (uint32_t)(ks - 0x05A0 + 0x0600);
+    return 0;
 }
 
 static bool backend_open(const char *title) {
@@ -813,14 +1107,18 @@ static bool backend_open(const char *title) {
 
     XSizeHints *hints = XAllocSizeHints();
     if (hints) {
-        hints->flags = PMinSize | PMaxSize;
-        hints->min_width = hints->max_width = g_qui.width;
-        hints->min_height = hints->max_height = g_qui.height;
+        hints->flags = PMinSize;
+        hints->min_width = 480;
+        hints->min_height = 320;
         XSetWMNormalHints(g_qui.dpy, g_qui.win, hints);
         XFree(hints);
     }
 
     g_qui.wm_delete = XInternAtom(g_qui.dpy, "WM_DELETE_WINDOW", False);
+    g_qui.atom_clipboard = XInternAtom(g_qui.dpy, "CLIPBOARD", False);
+    g_qui.atom_utf8 = XInternAtom(g_qui.dpy, "UTF8_STRING", False);
+    g_qui.atom_targets = XInternAtom(g_qui.dpy, "TARGETS", False);
+    g_qui.atom_prop = XInternAtom(g_qui.dpy, "QUDS_CLIP_PROP", False);
     XSetWMProtocols(g_qui.dpy, g_qui.win, &g_qui.wm_delete, 1);
     XSelectInput(
         g_qui.dpy, g_qui.win,
@@ -840,6 +1138,12 @@ static bool backend_open(const char *title) {
     return true;
 }
 
+static void backend_set_title(const char *title) {
+    if (!g_qui.dpy || !g_qui.win || !title) return;
+    XStoreName(g_qui.dpy, g_qui.win, title);
+    XFlush(g_qui.dpy);
+}
+
 static void backend_poll(void) {
     if (!g_qui.dpy) return;
     while (XPending(g_qui.dpy) > 0) {
@@ -852,6 +1156,38 @@ static void backend_poll(void) {
             case DestroyNotify:
                 g_qui.running = false;
                 break;
+            case ConfigureNotify:
+                if (ev.xconfigure.width > 0 && ev.xconfigure.height > 0 &&
+                    (ev.xconfigure.width != g_qui.width || ev.xconfigure.height != g_qui.height)) {
+                    x11_resize_surface(ev.xconfigure.width, ev.xconfigure.height);
+                    g_qui.had_input_event = true;
+                }
+                break;
+            case SelectionRequest: {
+                XSelectionRequestEvent *req = &ev.xselectionrequest;
+                XSelectionEvent sev;
+                memset(&sev, 0, sizeof(sev));
+                sev.type = SelectionNotify;
+                sev.display = req->display;
+                sev.requestor = req->requestor;
+                sev.selection = req->selection;
+                sev.target = req->target;
+                sev.time = req->time;
+                sev.property = None;
+                if (req->target == g_qui.atom_targets) {
+                    Atom supported[2] = { g_qui.atom_utf8, XA_STRING };
+                    XChangeProperty(req->display, req->requestor, req->property, XA_ATOM, 32,
+                                    PropModeReplace, (unsigned char *)supported, 2);
+                    sev.property = req->property;
+                } else if ((req->target == g_qui.atom_utf8 || req->target == XA_STRING) && g_qui.clip_buf) {
+                    XChangeProperty(req->display, req->requestor, req->property, req->target, 8,
+                                    PropModeReplace, (unsigned char *)g_qui.clip_buf, (int)g_qui.clip_len);
+                    sev.property = req->property;
+                }
+                XSendEvent(req->display, req->requestor, False, 0, (XEvent *)&sev);
+                XFlush(req->display);
+                break;
+            }
             case MotionNotify:
                 g_qui.mouse_x = ev.xmotion.x;
                 g_qui.mouse_y = ev.xmotion.y;
@@ -892,20 +1228,38 @@ static void backend_poll(void) {
                 char buf[16];
                 KeySym ks = NoSymbol;
                 int n = XLookupString(&ev.xkey, buf, (int)sizeof(buf) - 1, &ks, NULL);
+                bool ctrl = (ev.xkey.state & ControlMask) != 0;
+                bool shift = (ev.xkey.state & ShiftMask) != 0;
+                g_qui.mod_ctrl = ctrl;
+                g_qui.mod_shift = shift;
+                if (ctrl && ((ks >= 'a' && ks <= 'z') || (ks >= 'A' && ks <= 'Z'))) {
+                    int64_t ch = (ks >= 'A' && ks <= 'Z') ? (int64_t)(ks - 'A' + 'a') : (int64_t)ks;
+                    qui_push_key(2000 + ch);
+                    break;
+                }
                 if (ks == XK_Escape) qui_push_key(27);
                 else if (ks == XK_Return || ks == XK_KP_Enter) qui_push_key(13);
                 else if (ks == XK_BackSpace) qui_push_key(8);
+                else if (ks == XK_Tab) qui_push_key(9);
                 else if (ks == XK_Up) qui_push_key(1001);
                 else if (ks == XK_Down) qui_push_key(1002);
                 else if (ks == XK_Page_Up) qui_push_key(1003);
                 else if (ks == XK_Page_Down) qui_push_key(1004);
                 else if (ks == XK_Left) qui_push_key(1005);
                 else if (ks == XK_Right) qui_push_key(1006);
+                else if (ks == XK_Home) qui_push_key(1007);
+                else if (ks == XK_End) qui_push_key(1008);
                 else if (ks == XK_F2) qui_push_key(1010);
                 else if (ks == XK_F5) qui_push_key(1011);
                 else if (ks == XK_Delete) qui_push_key(1012);
-                else if (n > 0 && (unsigned char)buf[0] >= 32 && (unsigned char)buf[0] <= 126) {
-                    qui_push_key((int64_t)(unsigned char)buf[0]);
+                else if (!ctrl) {
+                    if (n > 0 && (unsigned char)buf[0] >= 32 && (unsigned char)buf[0] <= 126) {
+                        qui_push_key((int64_t)(unsigned char)buf[0]);
+                        qui_push_utf8_cp((uint32_t)(unsigned char)buf[0]);
+                    } else {
+                        uint32_t ucp = x11_keysym_to_unicode(ks);
+                        if (ucp >= 32) qui_push_utf8_cp(ucp);
+                    }
                 }
                 break;
             }
@@ -935,6 +1289,30 @@ static void backend_close(void) {
         g_qui.dpy = NULL;
     }
 }
+
+QudsString qui_clipboard_get(void) {
+    if (g_qui.clip_buf && g_qui.clip_len > 0) {
+        return quds_str_from_utf8(g_qui.clip_buf, (int64_t)g_qui.clip_len);
+    }
+    return quds_str_lit("", 0);
+}
+
+bool qui_clipboard_set(QudsString text) {
+    const char *s = quds_str_data(&text);
+    int64_t len = quds_str_len(text);
+    free(g_qui.clip_buf);
+    g_qui.clip_buf = (char *)malloc((size_t)len + 1);
+    if (g_qui.clip_buf) {
+        if (len > 0) memcpy(g_qui.clip_buf, s, (size_t)len);
+        g_qui.clip_buf[len] = '\0';
+        g_qui.clip_len = (size_t)len;
+    }
+    if (g_qui.dpy && g_qui.win && g_qui.atom_clipboard != None) {
+        XSetSelectionOwner(g_qui.dpy, g_qui.atom_clipboard, g_qui.win, CurrentTime);
+        XFlush(g_qui.dpy);
+    }
+    return true;
+}
 #endif
 
 bool qui_init(QudsString title, int64_t width, int64_t height) {
@@ -960,7 +1338,14 @@ bool qui_init(QudsString title, int64_t width, int64_t height) {
 void qui_shutdown(void) {
     if (!g_qui.headless) backend_close();
     backend_free_surface();
+    free(g_qui.clip_buf);
+    g_qui.clip_buf = NULL;
+    g_qui.clip_len = 0;
     g_qui.running = false;
+}
+
+void qui_set_title(QudsString title) {
+    if (!g_qui.headless) backend_set_title(quds_str_cstr(&title));
 }
 
 QudsString qui_platform_name(void) {
@@ -976,6 +1361,21 @@ QudsString qui_platform_name(void) {
 QudsString qui_font_name(void) {
     return qui_make_str(g_qui.font_name);
 }
+
+QudsString qui_mono_font_name(void) {
+    return qui_make_str(g_qui.mono_font_name);
+}
+
+QudsString qui_poll_text(void) {
+    if (g_qui.text_head == g_qui.text_tail) return quds_str_lit("", 0);
+    const char *s = g_qui.text_q[g_qui.text_head];
+    g_qui.text_head = (g_qui.text_head + 1) % QUI_TEXT_Q_SIZE;
+    return quds_str_from_utf8(s, (int64_t)strlen(s));
+}
+
+bool qui_key_ctrl(void)  { return g_qui.mod_ctrl; }
+bool qui_key_shift(void) { return g_qui.mod_shift; }
+
 bool qui_is_running(void) { return g_qui.running; }
 
 void qui_poll_events(void) {

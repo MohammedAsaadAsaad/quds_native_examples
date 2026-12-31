@@ -1,5 +1,6 @@
 # Quds UI — Reusable Cross-Platform Native GUI Package (Linux X11/FreeType & Windows Win32/GDI)
-# Supports Host OS TrueType Fonts, Arabic Contextual Shaping + BiDi, Fluent Dark Controls & Zero-Alloc Slice<u8> Sprites
+# Supports Host OS TrueType UI & Monospace Fonts, Arabic Contextual Shaping + BiDi,
+# Dynamic Window Resize, Full UTF-8 Input, OS Clipboard, Fluent Dark Controls & Zero-Alloc Slice<u8> Sprites
 
 extern "C" header "quds_ui_platform.h":
   qui_init(title: String, width: int, height: int) -> bool
@@ -9,6 +10,7 @@ extern "C" header "quds_ui_platform.h":
   qui_present() -> void
   qui_sleep_ms(ms: int) -> void
   qui_save_bmp(path: String) -> bool
+  qui_set_title(title: String) -> void
 
   qui_width() -> int
   qui_height() -> int
@@ -20,9 +22,16 @@ extern "C" header "quds_ui_platform.h":
   qui_mouse_right_clicked() -> bool
   qui_wheel_delta() -> int
   qui_poll_key() -> int
+  qui_poll_text() -> String
+  qui_key_ctrl() -> bool
+  qui_key_shift() -> bool
   qui_has_input_event() -> bool
   qui_platform_name() -> String
   qui_font_name() -> String
+  qui_mono_font_name() -> String
+
+  qui_clipboard_get() -> String
+  qui_clipboard_set(text: String) -> bool
 
   qui_clear(rgb: int) -> void
   qui_px(x: int, y: int, rgb: int) -> void
@@ -40,6 +49,40 @@ extern "C" header "quds_ui_platform.h":
   qui_text(x: int, y: int, text: String, rgb: int, scale: int) -> void
   qui_text_bold(x: int, y: int, text: String, rgb: int, scale: int) -> void
   qui_text_width(text: String, scale: int) -> int
+
+  qui_code_text(x: int, y: int, text: String, rgb: int, scale: int) -> void
+  qui_code_text_bold(x: int, y: int, text: String, rgb: int, scale: int) -> void
+  qui_code_text_width(text: String, scale: int) -> int
+
+# =========================================================================
+# Key Code Constants
+# =========================================================================
+pub const KEY_BACKSPACE = 8
+pub const KEY_TAB       = 9
+pub const KEY_ENTER     = 13
+pub const KEY_ESC       = 27
+pub const KEY_UP        = 1001
+pub const KEY_DOWN      = 1002
+pub const KEY_PGUP      = 1003
+pub const KEY_PGDN      = 1004
+pub const KEY_LEFT      = 1005
+pub const KEY_RIGHT     = 1006
+pub const KEY_HOME      = 1007
+pub const KEY_END       = 1008
+pub const KEY_F2        = 1010
+pub const KEY_F5        = 1011
+pub const KEY_DEL       = 1012
+pub const KEY_CTRL_A    = 2097
+pub const KEY_CTRL_C    = 2099
+pub const KEY_CTRL_F    = 2102
+pub const KEY_CTRL_G    = 2103
+pub const KEY_CTRL_N    = 2110
+pub const KEY_CTRL_S    = 2115
+pub const KEY_CTRL_V    = 2118
+pub const KEY_CTRL_W    = 2119
+pub const KEY_CTRL_X    = 2120
+pub const KEY_CTRL_Y    = 2121
+pub const KEY_CTRL_Z    = 2122
 
 # =========================================================================
 # Fluent Dark Theme Palette
@@ -65,7 +108,7 @@ pub const COL_WARN         = 0xF5A623
 pub const COL_DANGER       = 0xE8535B
 
 # =========================================================================
-# Safe Window, Input & Canvas Wrappers
+# Safe Window, Input, Clipboard & Canvas Wrappers
 # =========================================================================
 pub init_window(title: String, width: int, height: int) -> bool:
   var ok = false
@@ -100,6 +143,10 @@ pub save_bmp(path: String) -> bool:
   unsafe:
     ok = qui_save_bmp(path)
   return ok
+
+pub set_title(title: String) -> void:
+  unsafe:
+    qui_set_title(title)
 
 pub width() -> int:
   var v = 0
@@ -161,6 +208,24 @@ pub poll_key() -> int:
     v = qui_poll_key()
   return v
 
+pub poll_text() -> String:
+  var s = ""
+  unsafe:
+    s = qui_poll_text()
+  return s
+
+pub key_ctrl() -> bool:
+  var v = false
+  unsafe:
+    v = qui_key_ctrl()
+  return v
+
+pub key_shift() -> bool:
+  var v = false
+  unsafe:
+    v = qui_key_shift()
+  return v
+
 pub has_input_event() -> bool:
   var v = false
   unsafe:
@@ -178,6 +243,24 @@ pub font_name() -> String:
   unsafe:
     s = qui_font_name()
   return s
+
+pub mono_font_name() -> String:
+  var s = ""
+  unsafe:
+    s = qui_mono_font_name()
+  return s
+
+pub clipboard_get() -> String:
+  var s = ""
+  unsafe:
+    s = qui_clipboard_get()
+  return s
+
+pub clipboard_set(text: String) -> bool:
+  var ok = false
+  unsafe:
+    ok = qui_clipboard_set(text)
+  return ok
 
 pub clear(rgb: int) -> void:
   unsafe:
@@ -239,6 +322,20 @@ pub text_width(s: String, scale: int) -> int:
   var w = 0
   unsafe:
     w = qui_text_width(s, scale)
+  return w
+
+pub code_text(x: int, y: int, s: String, rgb: int, scale: int) -> void:
+  unsafe:
+    qui_code_text(x, y, s, rgb, scale)
+
+pub code_text_bold(x: int, y: int, s: String, rgb: int, scale: int) -> void:
+  unsafe:
+    qui_code_text_bold(x, y, s, rgb, scale)
+
+pub code_text_width(s: String, scale: int) -> int:
+  var w = 0
+  unsafe:
+    w = qui_code_text_width(s, scale)
   return w
 
 # =========================================================================

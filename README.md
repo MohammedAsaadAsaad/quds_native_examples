@@ -18,8 +18,9 @@
 ### 🎨 تطبيقات سطح المكتب (`desktop/`)
 | التطبيق | الوصف | الحجم التنفيذي |
 |---|---|---|
-| [`desktop/file_explorer`](desktop/file_explorer) | **مستعرض الملفات (Quds File Explorer)** — مستعرض ملفات ثنائي اللغة (عربي RTL / إنجليزي LTR) بخطوط النظام المستضيف، أصول مدمجة عبر `embed_bytes`/`embed_text`، شرائح `Slice<u8>`، وبناء متعدد المنصات بأمر واحد | **~240 KB** (Linux) / **~355 KB** (Win64) |
-| [`desktop/ui_showcase`](desktop/ui_showcase) | **استعراض حزمة `quds_ui`** — تطبيق ثنائي اللغة مكتوب **100% بلغة قدس بدون أي ملف C** يعتمد على حزمة `packages/quds_ui` ويترجم لـ Linux و Windows بأمر واحد | **~110 KB** (Linux) / **~260 KB** (Win64) |
+| [`desktop/quds_code`](desktop/quds_code) | **محرر الشيفرة (QudsCode IDE)** — محرر شيفرة رسومي متكامل **100% بلغة قدس (0 سطر C في التطبيق)** مع متصفح ملفات `std/fs`، تلوين شيفرة فوري، خط أحادي العرض من النظام، تراجع/إعادة عبر `sealed EditOp`، بحث فوري، خريطة مصغّرة، حافظة النظام، وتغيير حجم ديناميكي | **159 KB** (Linux) / **243 KB** (Win64) |
+| [`desktop/file_explorer`](desktop/file_explorer) | **مستعرض الملفات (Quds File Explorer)** — مستعرض ملفات ثنائي اللغة (عربي RTL / إنجليزي LTR) بخطوط النظام المستضيف، أصول مدمجة عبر `embed_bytes`/`embed_text`، شرائح `Slice<u8>`، وبناء متعدد المنصات بأمر واحد | **~295 KB** (Linux) / **~429 KB** (Win64) |
+| [`desktop/ui_showcase`](desktop/ui_showcase) | **استعراض حزمة `quds_ui`** — تطبيق ثنائي اللغة مكتوب **100% بلغة قدس بدون أي ملف C** يعتمد على حزمة `packages/quds_ui` ويترجم لـ Linux و Windows بأمر واحد | **55 KB** (Linux) / **148 KB** (Win64) |
 | [`desktop/gui_studio`](desktop/gui_studio) | **Quds Studio GUI** — تطبيق رسومي متعدد المنصات يعمل مباشرة على X11 و Win32 GDI و Cocoa بدون أي SDK خارجي | **55 KB** (Linux) / **138 KB** (Win64) |
 
 ### 🌐 الشبكات والخوادم (`network/`)

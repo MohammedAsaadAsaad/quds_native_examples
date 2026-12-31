@@ -1,0 +1,201 @@
+# QudsCode — UTF-8 Safe Syntax Highlighter for Quds, C/C++, TOML & Markdown
+
+pub const LANG_QUDS  = 0
+pub const LANG_C     = 1
+pub const LANG_TOML  = 2
+pub const LANG_PLAIN = 3
+
+pub const TOK_PLAIN     = 0
+pub const TOK_KEYWORD   = 1
+pub const TOK_TYPE      = 2
+pub const TOK_STRING    = 3
+pub const TOK_COMMENT   = 4
+pub const TOK_NUMBER    = 5
+pub const TOK_DECORATOR = 6
+pub const TOK_FUNC      = 7
+pub const TOK_PUNCT     = 8
+
+pub value class TokenSpan:
+  start_ch: int
+  end_ch: int
+  kind: int
+
+pub detect_lang(filename: String) -> int:
+  lower = filename.toLower()
+  if lower.endsWith(".quds"):
+    return LANG_QUDS
+  if lower.endsWith(".c") or lower.endsWith(".h") or lower.endsWith(".cpp") or lower.endsWith(".hpp"):
+    return LANG_C
+  if lower.endsWith(".toml"):
+    return LANG_TOML
+  return LANG_PLAIN
+
+pub lang_label(lang: int) -> String:
+  if lang == LANG_QUDS: return "Quds"
+  if lang == LANG_C: return "C11"
+  if lang == LANG_TOML: return "TOML"
+  return "UTF-8"
+
+pub token_color(kind: int) -> int:
+  if kind == TOK_KEYWORD:   return 0xC678DD
+  if kind == TOK_TYPE:      return 0xE5C07B
+  if kind == TOK_STRING:    return 0x98C379
+  if kind == TOK_COMMENT:   return 0x7A828E
+  if kind == TOK_NUMBER:    return 0xD19A66
+  if kind == TOK_DECORATOR: return 0x60CDFF
+  if kind == TOK_FUNC:      return 0x61AFEF
+  if kind == TOK_PUNCT:     return 0x56B6C2
+  return 0xE6EDF3
+
+is_ident_start(cp: int) -> bool:
+  if (cp >= 65 and cp <= 90) or (cp >= 97 and cp <= 122) or cp == 95:
+    return true
+  return cp >= 1536 and cp <= 1791
+
+is_ident_cont(cp: int) -> bool:
+  return is_ident_start(cp) or (cp >= 48 and cp <= 57)
+
+is_digit(cp: int) -> bool:
+  return cp >= 48 and cp <= 57
+
+is_hex_digit(cp: int) -> bool:
+  return is_digit(cp) or (cp >= 65 and cp <= 70) or (cp >= 97 and cp <= 102)
+
+is_quds_keyword(w: String) -> bool:
+  return (w == "if" or w == "else" or w == "while" or w == "for" or w == "in" or
+          w == "return" or w == "var" or w == "const" or w == "pub" or w == "use" or
+          w == "as" or w == "class" or w == "value" or w == "sealed" or w == "interface" or
+          w == "implements" or w == "match" or w == "unsafe" or w == "extern" or w == "header" or
+          w == "defer" or w == "static" or w == "not" or w == "and" or w == "or" or
+          w == "true" or w == "false" or w == "break" or w == "continue" or w == "mut" or
+          w == "take" or w == "move" or w == "to" or w == "async" or w == "await" or
+          w == "spawn" or w == "try" or w == "catch" or w == "missing" or w == "print" or
+          w == "panic" or w == "repeat" or w == "step" or w == "using")
+
+is_c_keyword(w: String) -> bool:
+  return (w == "if" or w == "else" or w == "while" or w == "for" or w == "return" or
+          w == "struct" or w == "typedef" or w == "enum" or w == "static" or w == "const" or
+          w == "inline" or w == "switch" or w == "case" or w == "default" or w == "break" or
+          w == "continue" or w == "sizeof" or w == "true" or w == "false" or w == "NULL")
+
+is_type_word(w: String) -> bool:
+  return (w == "int" or w == "i8" or w == "i16" or w == "i32" or w == "i64" or
+          w == "u8" or w == "u16" or w == "u32" or w == "u64" or w == "isize" or
+          w == "usize" or w == "f32" or w == "f64" or w == "double" or w == "float" or
+          w == "bool" or w == "void" or w == "String" or w == "List" or w == "Map" or
+          w == "Slice" or w == "Ptr" or w == "Result" or w == "Optional" or w == "Weak" or
+          w == "Arena" or w == "Mutex" or w == "Channel" or w == "Task" or w == "Future" or
+          w == "int64_t" or w == "uint32_t" or w == "uint8_t" or w == "size_t" or w == "char")
+
+pub tokenize_line(line: String, lang: int) -> List<TokenSpan>:
+  var out: List<TokenSpan> = []
+  n = line.charLength
+  if n == 0:
+    return out
+  if lang == LANG_PLAIN:
+    if line.startsWith("#"):
+      out.add(TokenSpan(0, n, TOK_DECORATOR))
+    else:
+      out.add(TokenSpan(0, n, TOK_PLAIN))
+    return out
+
+  var i = 0
+  while i < n:
+    cp = line.codepointAt(i)
+    # Whitespace
+    if cp == 32 or cp == 9:
+      s0 = i
+      while i < n and (line.codepointAt(i) == 32 or line.codepointAt(i) == 9):
+        i = i + 1
+      out.add(TokenSpan(s0, i, TOK_PLAIN))
+      continue
+
+    # Comments (# in Quds/TOML, // in C)
+    if (lang == LANG_QUDS or lang == LANG_TOML) and cp == 35:
+      out.add(TokenSpan(i, n, TOK_COMMENT))
+      break
+    if lang == LANG_C and cp == 47 and i + 1 < n and line.codepointAt(i + 1) == 47:
+      out.add(TokenSpan(i, n, TOK_COMMENT))
+      break
+    if lang == LANG_C and cp == 35:
+      out.add(TokenSpan(i, n, TOK_DECORATOR))
+      break
+
+    # TOML section headers [package] / [target.linux]
+    if lang == LANG_TOML and cp == 91:
+      s0 = i
+      while i < n and line.codepointAt(i) != 93:
+        i = i + 1
+      if i < n:
+        i = i + 1
+      out.add(TokenSpan(s0, i, TOK_DECORATOR))
+      continue
+
+    # Decorators @noalloc, @export
+    if lang == LANG_QUDS and cp == 64:
+      s0 = i
+      i = i + 1
+      while i < n and is_ident_cont(line.codepointAt(i)):
+        i = i + 1
+      out.add(TokenSpan(s0, i, TOK_DECORATOR))
+      continue
+
+    # String literals "..." or '...'
+    if cp == 34 or cp == 39:
+      q = cp
+      s0 = i
+      i = i + 1
+      while i < n:
+        c2 = line.codepointAt(i)
+        if c2 == 92 and i + 1 < n:
+          i = i + 2
+        else if c2 == q:
+          i = i + 1
+          break
+        else:
+          i = i + 1
+      out.add(TokenSpan(s0, i, TOK_STRING))
+      continue
+
+    # Numbers (decimal & hex 0x...)
+    if is_digit(cp):
+      s0 = i
+      if cp == 48 and i + 1 < n and (line.codepointAt(i + 1) == 120 or line.codepointAt(i + 1) == 88):
+        i = i + 2
+        while i < n and is_hex_digit(line.codepointAt(i)):
+          i = i + 1
+      else:
+        while i < n and (is_digit(line.codepointAt(i)) or line.codepointAt(i) == 46):
+          i = i + 1
+      out.add(TokenSpan(s0, i, TOK_NUMBER))
+      continue
+
+    # Identifiers, keywords, types, function calls
+    if is_ident_start(cp):
+      s0 = i
+      while i < n and is_ident_cont(line.codepointAt(i)):
+        i = i + 1
+      word = line.charSlice(s0, i)
+      var kind = TOK_PLAIN
+      if lang == LANG_QUDS and is_quds_keyword(word):
+        kind = TOK_KEYWORD
+      else if lang == LANG_C and is_c_keyword(word):
+        kind = TOK_KEYWORD
+      else if is_type_word(word):
+        kind = TOK_TYPE
+      else if i < n and line.codepointAt(i) == 40:
+        kind = TOK_FUNC
+      else if word.codepointAt(0) >= 65 and word.codepointAt(0) <= 90:
+        kind = TOK_TYPE
+      out.add(TokenSpan(s0, i, kind))
+      continue
+
+    # Operators & punctuation
+    s0 = i
+    i = i + 1
+    var pkind = TOK_PUNCT
+    if cp == 40 or cp == 41 or cp == 91 or cp == 93 or cp == 123 or cp == 125 or cp == 44 or cp == 58 or cp == 46:
+      pkind = TOK_PLAIN
+    out.add(TokenSpan(s0, i, pkind))
+
+  return out

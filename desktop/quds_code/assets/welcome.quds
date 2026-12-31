@@ -1,0 +1,27 @@
+# مرحباً بك في محرر قدس — QudsCode Native IDE
+# مكتوب 100% بلغة قدس الخالصة بدون سطر C واحد في التطبيق
+
+use quds_ui as ui
+use std/fs as fs
+
+@noalloc
+sum_bytes(data: Slice<u8>) -> int:
+  var total = 0
+  for b in data:
+    total += b to int
+  return total
+
+sealed EditorEvent:
+  Insert(text: String)
+  Delete(count: int)
+  Save(path: String)
+
+main():
+  greeting = "أهلاً بك في لغة قدس الأصيلة!"
+  print greeting
+  prefix = greeting.charSlice(0, 4)
+  print "عدد الحروف: {greeting.charLength} | {prefix}"
+  var items: List<String> = ["القدس", "أداء أصيل", "صفر تسريب"]
+  items.insert(1, "واجهات رسومية")
+  for item in items:
+    print "• {item}"

@@ -1,0 +1,306 @@
+# QudsCode — Document Buffer, Sealed Undo/Redo Stack, UTF-8 Editing & Search Engine
+
+use std/fs as fs
+use syntax as syn
+
+pub sealed EditOp:
+  ReplaceLine(line_idx: int, before: String, after: String, col_before: int, col_after: int)
+  SplitLine(line_idx: int, before: String, left: String, right: String, col_before: int, col_after: int)
+  MergeLine(line_idx: int, top_before: String, bot_before: String, merged: String, col_after: int)
+
+pub class Document:
+  var title: String
+  var path: String
+  var lang: int
+  var dirty: bool
+  var lines: List<String>
+  var cur_line: int
+  var cur_col: int
+  var scroll_y: int
+  var scroll_x: int
+  var undo_stack: List<EditOp>
+  var redo_stack: List<EditOp>
+
+pub basename(p: String) -> String:
+  if p.byteLength == 0:
+    return "untitled.quds"
+  var idx = p.lastIndexOf("/")
+  bidx = p.lastIndexOf("\\")
+  if bidx > idx:
+    idx = bidx
+  if idx < 0:
+    return p
+  return p.slice(idx + 1, p.byteLength)
+
+pub split_lines(content: String) -> List<String>:
+  var out: List<String> = []
+  n = content.byteLength
+  if n == 0:
+    out.add("")
+    return out
+  var start = 0
+  while start <= n:
+    nl = content.indexOf("\n", start)
+    if nl < 0:
+      var tail = content.slice(start, n)
+      if tail.endsWith("\r"):
+        tail = tail.slice(0, tail.byteLength - 1)
+      out.add(tail)
+      break
+    var seg = content.slice(start, nl)
+    if seg.endsWith("\r"):
+      seg = seg.slice(0, seg.byteLength - 1)
+    out.add(seg)
+    start = nl + 1
+  if out.length == 0:
+    out.add("")
+  return out
+
+pub doc_from_text(title: String, path: String, content: String) -> Document:
+  ls = split_lines(content)
+  var u: List<EditOp> = []
+  var r: List<EditOp> = []
+  return Document(title, path, syn.detect_lang(title), false, ls, 0, 0, 0, 0, u, r)
+
+pub doc_open_file(path: String) -> Document:
+  title = basename(path)
+  res = fs.read_text(path)
+  content = res.unwrapOr("# Unable to read file: " + path + "\n")
+  return doc_from_text(title, path, content)
+
+pub doc_to_text(doc: Document) -> String:
+  var out = ""
+  var i = 0
+  while i < doc.lines.length:
+    if i > 0:
+      out = out + "\n"
+    out = out + doc.lines[i]
+    i = i + 1
+  return out
+
+pub doc_save(doc: Document) -> bool:
+  if doc.path.byteLength == 0:
+    return false
+  res = fs.write_text(doc.path, doc_to_text(doc))
+  if res.isOk:
+    doc.dirty = false
+    return true
+  return false
+
+pub doc_clamp_cursor(doc: Document) -> void:
+  if doc.lines.length == 0:
+    doc.lines.add("")
+  if doc.cur_line < 0:
+    doc.cur_line = 0
+  if doc.cur_line >= doc.lines.length:
+    doc.cur_line = doc.lines.length - 1
+  clen = doc.lines[doc.cur_line].charLength
+  if doc.cur_col < 0:
+    doc.cur_col = 0
+  if doc.cur_col > clen:
+    doc.cur_col = clen
+
+push_undo(doc: Document, op: EditOp) -> void:
+  doc.undo_stack.add(op)
+  if doc.undo_stack.length > 256:
+    doc.undo_stack.removeAt(0)
+  doc.redo_stack.clear()
+  doc.dirty = true
+
+pub doc_insert_str(doc: Document, text: String) -> void:
+  if text.byteLength == 0:
+    return
+  # Handle multi-line paste gracefully
+  if text.contains("\n"):
+    parts = split_lines(text)
+    var p = 0
+    while p < parts.length:
+      if p > 0:
+        doc_newline(doc)
+      if parts[p].byteLength > 0:
+        doc_insert_str(doc, parts[p])
+      p = p + 1
+    return
+
+  doc_clamp_cursor(doc)
+  line = doc.lines[doc.cur_line]
+  col = doc.cur_col
+  left = line.charSlice(0, col)
+  right = line.charSlice(col, line.charLength)
+  updated = left + text + right
+  new_col = col + text.charLength
+  doc.lines[doc.cur_line] = updated
+  doc.cur_col = new_col
+  push_undo(doc, ReplaceLine(doc.cur_line, line, updated, col, new_col))
+
+pub doc_newline(doc: Document) -> void:
+  doc_clamp_cursor(doc)
+  line = doc.lines[doc.cur_line]
+  col = doc.cur_col
+  left = line.charSlice(0, col)
+  right = line.charSlice(col, line.charLength)
+
+  # Smart auto-indent: preserve leading spaces (plus +2 after ':')
+  var spaces = 0
+  while spaces < left.charLength and left.codepointAt(spaces) == 32:
+    spaces = spaces + 1
+  if left.trim().endsWith(":"):
+    spaces = spaces + 2
+  var indent = ""
+  var k = 0
+  while k < spaces:
+    indent = indent + " "
+    k = k + 1
+
+  new_right = indent + right
+  doc.lines[doc.cur_line] = left
+  doc.lines.insert(doc.cur_line + 1, new_right)
+  old_line = doc.cur_line
+  doc.cur_line = doc.cur_line + 1
+  doc.cur_col = spaces
+  push_undo(doc, SplitLine(old_line, line, left, new_right, col, spaces))
+
+pub doc_backspace(doc: Document) -> void:
+  doc_clamp_cursor(doc)
+  if doc.cur_col > 0:
+    line = doc.lines[doc.cur_line]
+    col = doc.cur_col
+    updated = line.charSlice(0, col - 1) + line.charSlice(col, line.charLength)
+    doc.lines[doc.cur_line] = updated
+    doc.cur_col = col - 1
+    push_undo(doc, ReplaceLine(doc.cur_line, line, updated, col, col - 1))
+    return
+  if doc.cur_line > 0:
+    top_idx = doc.cur_line - 1
+    top = doc.lines[top_idx]
+    bot = doc.lines[doc.cur_line]
+    join_col = top.charLength
+    merged = top + bot
+    doc.lines[top_idx] = merged
+    doc.lines.removeAt(doc.cur_line)
+    doc.cur_line = top_idx
+    doc.cur_col = join_col
+    push_undo(doc, MergeLine(top_idx, top, bot, merged, join_col))
+
+pub doc_delete(doc: Document) -> void:
+  doc_clamp_cursor(doc)
+  line = doc.lines[doc.cur_line]
+  clen = line.charLength
+  if doc.cur_col < clen:
+    col = doc.cur_col
+    updated = line.charSlice(0, col) + line.charSlice(col + 1, clen)
+    doc.lines[doc.cur_line] = updated
+    push_undo(doc, ReplaceLine(doc.cur_line, line, updated, col, col))
+    return
+  if doc.cur_line + 1 < doc.lines.length:
+    top_idx = doc.cur_line
+    top = doc.lines[top_idx]
+    bot = doc.lines[top_idx + 1]
+    join_col = top.charLength
+    merged = top + bot
+    doc.lines[top_idx] = merged
+    doc.lines.removeAt(top_idx + 1)
+    push_undo(doc, MergeLine(top_idx, top, bot, merged, join_col))
+
+pub doc_undo(doc: Document) -> bool:
+  if doc.undo_stack.length == 0:
+    return false
+  op = doc.undo_stack.pop()
+  match op:
+    ReplaceLine(li, before, after, cb, ca):
+      if li >= 0 and li < doc.lines.length:
+        doc.lines[li] = before
+        doc.cur_line = li
+        doc.cur_col = cb
+      doc.redo_stack.add(ReplaceLine(li, before, after, cb, ca))
+    SplitLine(li, before, left, right, cb, ca):
+      if li >= 0 and li + 1 < doc.lines.length:
+        doc.lines[li] = before
+        doc.lines.removeAt(li + 1)
+        doc.cur_line = li
+        doc.cur_col = cb
+      doc.redo_stack.add(SplitLine(li, before, left, right, cb, ca))
+    MergeLine(li, top_b, bot_b, merged, ca):
+      if li >= 0 and li < doc.lines.length:
+        doc.lines[li] = top_b
+        doc.lines.insert(li + 1, bot_b)
+        doc.cur_line = li + 1
+        doc.cur_col = 0
+      doc.redo_stack.add(MergeLine(li, top_b, bot_b, merged, ca))
+  doc.dirty = true
+  doc_clamp_cursor(doc)
+  return true
+
+pub doc_redo(doc: Document) -> bool:
+  if doc.redo_stack.length == 0:
+    return false
+  op = doc.redo_stack.pop()
+  match op:
+    ReplaceLine(li, before, after, cb, ca):
+      if li >= 0 and li < doc.lines.length:
+        doc.lines[li] = after
+        doc.cur_line = li
+        doc.cur_col = ca
+      doc.undo_stack.add(ReplaceLine(li, before, after, cb, ca))
+    SplitLine(li, before, left, right, cb, ca):
+      if li >= 0 and li < doc.lines.length:
+        doc.lines[li] = left
+        doc.lines.insert(li + 1, right)
+        doc.cur_line = li + 1
+        doc.cur_col = ca
+      doc.undo_stack.add(SplitLine(li, before, left, right, cb, ca))
+    MergeLine(li, top_b, bot_b, merged, ca):
+      if li >= 0 and li + 1 < doc.lines.length:
+        doc.lines[li] = merged
+        doc.lines.removeAt(li + 1)
+        doc.cur_line = li
+        doc.cur_col = ca
+      doc.undo_stack.add(MergeLine(li, top_b, bot_b, merged, ca))
+  doc.dirty = true
+  doc_clamp_cursor(doc)
+  return true
+
+pub doc_count_matches(doc: Document, query: String) -> int:
+  if query.byteLength == 0:
+    return 0
+  lq = query.toLower()
+  var total = 0
+  var i = 0
+  while i < doc.lines.length:
+    ll = doc.lines[i].toLower()
+    var pos = 0
+    while pos <= ll.byteLength - lq.byteLength:
+      found = ll.indexOf(lq, pos)
+      if found < 0:
+        break
+      total = total + 1
+      pos = found + lq.byteLength
+    i = i + 1
+  return total
+
+pub doc_find_next(doc: Document, query: String) -> bool:
+  if query.byteLength == 0 or doc.lines.length == 0:
+    return false
+  lq = query.toLower()
+  total = doc.lines.length
+  var off = 0
+  while off < total:
+    li = (doc.cur_line + 1 + off) % total
+    ll = doc.lines[li].toLower()
+    idx = ll.indexOf(lq, 0)
+    if idx >= 0:
+      doc.cur_line = li
+      # Convert byte offset to UTF-8 char offset cleanly
+      prefix = doc.lines[li].slice(0, idx)
+      doc.cur_col = prefix.charLength
+      return true
+    off = off + 1
+  return false
+
+pub doc_total_chars(doc: Document) -> int:
+  var c = 0
+  var i = 0
+  while i < doc.lines.length:
+    c = c + doc.lines[i].charLength
+    i = i + 1
+  return c
