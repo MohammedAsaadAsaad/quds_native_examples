@@ -1,0 +1,132 @@
+# quds_3d/math3d — Pure Quds 3D Vector & Column-Major 4x4 Matrix Math
+
+use std/math as m
+
+public value class Vec3:
+  x: f32 = 0.0 to f32
+  y: f32 = 0.0 to f32
+  z: f32 = 0.0 to f32
+
+public vec3(x: double, y: double, z: double) -> Vec3 = Vec3(x: x to f32, y: y to f32, z: z to f32)
+
+public v3_add(a: Vec3, b: Vec3) -> Vec3 = Vec3(x: a.x + b.x, y: a.y + b.y, z: a.z + b.z)
+
+public v3_sub(a: Vec3, b: Vec3) -> Vec3 = Vec3(x: a.x - b.x, y: a.y - b.y, z: a.z - b.z)
+
+public v3_scale(a: Vec3, s: double) -> Vec3:
+  fs = s to f32
+  return Vec3(x: a.x * fs, y: a.y * fs, z: a.z * fs)
+
+public v3_dot(a: Vec3, b: Vec3) -> double = ((a.x to double) * (b.x to double)) + ((a.y to double) * (b.y to double)) + ((a.z to double) * (b.z to double))
+
+public v3_cross(a: Vec3, b: Vec3) -> Vec3:
+  ax = a.x to double
+  ay = a.y to double
+  az = a.z to double
+  bx = b.x to double
+  by = b.y to double
+  bz = b.z to double
+  return vec3(ay * bz - az * by, az * bx - ax * bz, ax * by - ay * bx)
+
+public v3_norm(a: Vec3) -> Vec3:
+  d = v3_dot(a, a)
+  if d <= 0.0000000001:
+    return vec3(0.0, 1.0, 0.0)
+  inv = 1.0 / m.math_sqrt(d)
+  return v3_scale(a, inv)
+
+# Column-major 4x4 float matrix (OpenGL GLSL native layout)
+public value class Mat4:
+  m: [f32; 16] = [0.0 to f32; 16]
+
+public mat4_identity() -> Mat4:
+  var r = Mat4()
+  r.m[0] = 1.0 to f32
+  r.m[5] = 1.0 to f32
+  r.m[10] = 1.0 to f32
+  r.m[15] = 1.0 to f32
+  return r
+
+public mat4_mul(a: Mat4, b: Mat4) -> Mat4:
+  var r = Mat4()
+  for col in 0..<4:
+    for row in 0..<4:
+      var sum = 0.0
+      for k in 0..<4:
+        sum = sum + (a.m[k * 4 + row] to double) * (b.m[col * 4 + k] to double)
+      r.m[col * 4 + row] = sum to f32
+  return r
+
+public mat4_translate(x: double, y: double, z: double) -> Mat4:
+  var r = mat4_identity()
+  r.m[12] = x to f32
+  r.m[13] = y to f32
+  r.m[14] = z to f32
+  return r
+
+public mat4_scale(x: double, y: double, z: double) -> Mat4:
+  var r = mat4_identity()
+  r.m[0] = x to f32
+  r.m[5] = y to f32
+  r.m[10] = z to f32
+  return r
+
+public mat4_rotate_y(rad: double) -> Mat4:
+  c = m.math_cos(rad)
+  s = m.math_sin(rad)
+  var r = mat4_identity()
+  r.m[0] = c to f32
+  r.m[2] = (-s) to f32
+  r.m[8] = s to f32
+  r.m[10] = c to f32
+  return r
+
+public mat4_rotate_x(rad: double) -> Mat4:
+  c = m.math_cos(rad)
+  s = m.math_sin(rad)
+  var r = mat4_identity()
+  r.m[5] = c to f32
+  r.m[6] = s to f32
+  r.m[9] = (-s) to f32
+  r.m[10] = c to f32
+  return r
+
+public mat4_rotate_z(rad: double) -> Mat4:
+  c = m.math_cos(rad)
+  s = m.math_sin(rad)
+  var r = mat4_identity()
+  r.m[0] = c to f32
+  r.m[1] = s to f32
+  r.m[4] = (-s) to f32
+  r.m[5] = c to f32
+  return r
+
+public mat4_perspective(fov_deg: double, aspect: double, znear: double, zfar: double) -> Mat4:
+  fov_rad = fov_deg * 3.141592653589793 / 180.0
+  f = 1.0 / m.math_tan(fov_rad * 0.5)
+  var r = Mat4()
+  r.m[0] = (f / aspect) to f32
+  r.m[5] = f to f32
+  r.m[10] = ((zfar + znear) / (znear - zfar)) to f32
+  r.m[11] = (-1.0) to f32
+  r.m[14] = ((2.0 * zfar * znear) / (znear - zfar)) to f32
+  return r
+
+public mat4_look_at(eye: Vec3, center: Vec3, up: Vec3) -> Mat4:
+  f = v3_norm(v3_sub(center, eye))
+  s = v3_norm(v3_cross(f, up))
+  u = v3_cross(s, f)
+  var r = mat4_identity()
+  r.m[0] = s.x
+  r.m[4] = s.y
+  r.m[8] = s.z
+  r.m[1] = u.x
+  r.m[5] = u.y
+  r.m[9] = u.z
+  r.m[2] = -f.x
+  r.m[6] = -f.y
+  r.m[10] = -f.z
+  r.m[12] = (-v3_dot(s, eye)) to f32
+  r.m[13] = (-v3_dot(u, eye)) to f32
+  r.m[14] = v3_dot(f, eye) to f32
+  return r

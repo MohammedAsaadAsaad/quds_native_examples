@@ -18,6 +18,7 @@
 ### 🎨 تطبيقات سطح المكتب (`desktop/`)
 | التطبيق | الوصف | الحجم التنفيذي |
 |---|---|---|
+| [`desktop/quds_3d_studio`](desktop/quds_3d_studio) | **ستوديو قدس ثلاثي الأبعاد (Quds 3D Studio)** — محرك **OpenGL 3.3 Core PBR** بالبطاقة الرسومية (**100% قدس خالصة — 0 ملف `.c`/`.h`**) يحمّل `libGL.so.1` / `opengl32.dll` ديناميكياً عبر `std/dynlib` و `static var CFn` مع تظليل GGX PBR وسماء شفقية و `25,138` مثلث/إطار | **99 KB** (Linux) / **201 KB** (Win64) |
 | [`desktop/notepad`](desktop/notepad) | **مفكرة قدس (Quds Notepad)** — محرر نصوص متعدد التبويبات (**100% قدس خالصة — 0 سطر C في التطبيق والحزم الرسومية**) يدعم العربية والبحث الفوري والتكبير والوضعين الداكن والفاتح فوق `quds_gfx_linux` و `quds_gfx_windows` | **99 KB** (Linux) / **203 KB** (Win64) |
 | [`desktop/gui_studio`](desktop/gui_studio) | **ستوديو قدس الرسومي (Quds GUI Studio)** — لوحة رسم متجهي بـ SDF ومكوّنات أصلية (**100% قدس خالصة — 0 سطر C في التطبيق والحزم الرسومية**) تتكيّف تلقائياً مع GNOME Adwaita على Linux و Windows 11 Fluent على Windows | **95 KB** (Linux) / **200 KB** (Win64) |
 | [`desktop/quds_code`](desktop/quds_code) | **محرر الشيفرة (QudsCode IDE)** — محرر شيفرة رسومي متكامل **100% بلغة قدس (0 سطر C في التطبيق)** مع متصفح ملفات `std/fs`، تلوين شيفرة فوري، خط أحادي العرض من النظام، تراجع/إعادة عبر `sealed EditOp`، بحث فوري، خريطة مصغّرة، حافظة النظام، وتغيير حجم ديناميكي | **159 KB** (Linux) / **243 KB** (Win64) |
@@ -38,6 +39,8 @@
 ### 📦 الحزم المشتركة (`packages/`)
 | الحزمة | الوصف |
 |---|---|
+| [`packages/quds_3d`](packages/quds_3d) | **محرك ثلاثي الأبعاد OpenGL 3.3 Core PBR (100% قدس خالصة — 0 ملف `.c`/`.h`)** — رياضيات 3D (`Vec3`/`Mat4`)، مولّد مجسمات إجرائي، جدول دوال GPU محمّل ديناميكياً (`static var CFn`)، وتظليل GLSL مدمج عبر `embed_text` |
+| [`packages/quds_3d_linux`](packages/quds_3d_linux) و [`packages/quds_3d_windows`](packages/quds_3d_windows) | **مزوّدا سياق OpenGL الأصيلان لـ Linux (X11+GLX) و Windows (Win32+WGL)** — 100% قدس خالصة تحمّل `libGL.so.1` و `opengl32.dll` وقت التشغيل عبر `std/dynlib` بدون ربط ثابت بـ `-lGL` أو `-lopengl32` |
 | [`packages/quds_gfx_linux`](packages/quds_gfx_linux) | **حزمة الرسوميات والواجهات الأصلية لـ Linux (100% قدس خالصة — 0 ملف `.c`/`.h`)** — استدعاء مباشر لـ X11 و FreeType2 و Fontconfig عبر `extern "C"` بدون ترويسات + `union XEvent` + تشكيل عربي/BiDi + رسوم SDF + مكوّنات **GNOME Adwaita** بواجهة `quds_gfx` الموحّدة |
 | [`packages/quds_gfx_windows`](packages/quds_gfx_windows) | **حزمة الرسوميات والواجهات الأصلية لـ Windows (100% قدس خالصة — 0 ملف `.c`/`.h`)** — استدعاء مباشر لـ Win32 و DWM و GDI عبر `extern "C" callconv "stdcall"` + `CFn` (`fn_ptr(wnd_proc)`) + `toUtf16()` + تشكيل عربي/BiDi + رسوم SDF + مكوّنات **Windows 11 Fluent** بنفس واجهة `quds_gfx` الموحّدة 100% |
 | [`packages/quds_db`](packages/quds_db) | محرك قاعدة بيانات مدمجة **100% بلغة قدس (0 سطر C)** بصفحات ثنائية (`4096 B`)، سجل معاملات `WAL` مع تحقق `CRC32` بدون Heap (`@noalloc`)، استرداد أعطال، ضغط ذري (`checkpoint`)، وأمان خيوط عبر `Mutex.lock/unlock` |

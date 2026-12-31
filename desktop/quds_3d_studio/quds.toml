@@ -1,0 +1,16 @@
+[package]
+name = "quds_3d_studio"
+version = "0.1.0"
+entry = "src/main.quds"
+
+[build]
+opt = "release"
+
+[dependencies]
+quds_3d = { path = "../../packages/quds_3d" }
+
+[target.linux.dependencies]
+quds_3d_ctx = { path = "../../packages/quds_3d_linux" }
+
+[target.windows.dependencies]
+quds_3d_ctx = { path = "../../packages/quds_3d_windows" }

@@ -1,0 +1,8 @@
+[package]
+name = "quds_3d_windows"
+version = "0.1.0"
+lib = "src/lib.quds"
+
+[build]
+links = ["gdi32", "user32", "dwmapi", "m"]
+ldflags = ["-mwindows"]

@@ -1,0 +1,7 @@
+[package]
+name = "quds_3d_linux"
+version = "0.1.0"
+lib = "src/lib.quds"
+
+[build]
+links = ["X11", "m"]

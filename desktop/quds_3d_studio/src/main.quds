@@ -1,0 +1,235 @@
+# Quds 3D Studio — Real-Time OpenGL 3.3 Core PBR 3D Showcase (100% Pure Quds)
+# Zero C files, zero OpenGL headers! Compiles identically for Linux (GLX) & Windows (WGL).
+# Dynamically loads libGL.so.1 / opengl32.dll via std/dynlib and dispatches GPU calls via CFn.
+
+use std/env as env
+use std/math as m
+use std/time as tm
+use quds_3d as q3d
+use quds_3d_ctx as ctx
+
+render_scene(
+  ren: q3d.Renderer3D,
+  w: int, h: int,
+  t: double,
+  cam_angle: double, cam_dist: double, cam_y: double,
+  m_floor: q3d.GpuMesh,
+  m_octa: q3d.GpuMesh,
+  m_cyl: q3d.GpuMesh,
+  m_dome: q3d.GpuMesh,
+  m_sphere: q3d.GpuMesh,
+  m_torus: q3d.GpuMesh,
+  m_crystal: q3d.GpuMesh
+) -> int:
+  var tris = 0
+  aspect = (w to double) / (h to double)
+  cam_pos = q3d.vec3(m.math_sin(cam_angle) * cam_dist, cam_y, m.math_cos(cam_angle) * cam_dist)
+  target = q3d.vec3(0.0, 2.15, 0.0)
+  up = q3d.vec3(0.0, 1.0, 0.0)
+
+  view = q3d.mat4_look_at(cam_pos, target, up)
+  proj = q3d.mat4_perspective(44.0, aspect, 0.1, 120.0)
+
+  # Two dynamically orbiting colored point lights
+  l1_ang = t * 0.75 + 0.6
+  l2_ang = -t * 0.60 + 2.4
+  l1_pos = q3d.vec3(m.math_cos(l1_ang) * 4.4, 3.3 + 0.45 * m.math_sin(t * 1.4), m.math_sin(l1_ang) * 4.4)
+  l1_col = q3d.vec3(1.0, 0.68, 0.28)
+  l2_pos = q3d.vec3(m.math_cos(l2_ang) * 4.8, 2.7 + 0.40 * m.math_cos(t * 1.2), m.math_sin(l2_ang) * 4.8)
+  l2_col = q3d.vec3(0.22, 0.80, 1.0)
+
+  q3d.renderer_begin_frame(ren, w, h, view, proj, cam_pos, l1_pos, l1_col, l2_pos, l2_col, t)
+
+  # 1. Reflective obsidian & cyan-ringed architectural plaza floor
+  mat_floor = q3d.material(0.10, 0.13, 0.18, 0.25, 0.22, 0.0, 1)
+  q3d.renderer_draw(ren, m_floor, q3d.mat4_identity(), mat_floor)
+  tris = tris + m_floor.tri_count
+
+  # 2. Stepped Octagonal Stone Pedestals
+  mat_step1 = q3d.material(0.24, 0.27, 0.33, 0.15, 0.42, 0.0, 0)
+  q3d.renderer_draw(ren, m_octa, q3d.mat4_mul(q3d.mat4_translate(0.0, 0.16, 0.0), q3d.mat4_scale(2.85, 0.32, 2.85)), mat_step1)
+  tris = tris + m_octa.tri_count
+
+  mat_step2 = q3d.material(0.36, 0.38, 0.42, 0.18, 0.38, 0.0, 0)
+  q3d.renderer_draw(ren, m_octa, q3d.mat4_mul(q3d.mat4_translate(0.0, 0.44, 0.0), q3d.mat4_scale(2.35, 0.24, 2.35)), mat_step2)
+  tris = tris + m_octa.tri_count
+
+  # 3. Main Octagonal Sanctuary Body (limestone + inlaid cobalt tile bands)
+  mat_body = q3d.material(0.76, 0.72, 0.62, 0.12, 0.44, 0.0, 3)
+  q3d.renderer_draw(ren, m_octa, q3d.mat4_mul(q3d.mat4_translate(0.0, 1.38, 0.0), q3d.mat4_scale(1.88, 1.64, 1.88)), mat_body)
+  tris = tris + m_octa.tri_count
+
+  # 4. Golden Trim Cornice Ring
+  mat_gold = q3d.material(0.98, 0.77, 0.26, 0.94, 0.18, 0.0, 0)
+  q3d.renderer_draw(ren, m_octa, q3d.mat4_mul(q3d.mat4_translate(0.0, 2.24, 0.0), q3d.mat4_scale(1.94, 0.12, 1.94)), mat_gold)
+  tris = tris + m_octa.tri_count
+
+  # 5. Cylindrical Drum under the Dome (cobalt ceramic glaze)
+  mat_drum = q3d.material(0.10, 0.32, 0.56, 0.30, 0.25, 0.0, 0)
+  q3d.renderer_draw(ren, m_cyl, q3d.mat4_mul(q3d.mat4_translate(0.0, 2.66, 0.0), q3d.mat4_scale(1.32, 0.76, 1.32)), mat_drum)
+  tris = tris + m_cyl.tri_count
+
+  # 6. Ornate Fluted Golden Quds Dome
+  mat_dome = q3d.material(1.0, 0.79, 0.28, 0.96, 0.16, 0.0, 2)
+  q3d.renderer_draw(ren, m_dome, q3d.mat4_mul(q3d.mat4_translate(0.0, 3.00, 0.0), q3d.mat4_scale(1.36, 1.48, 1.36)), mat_dome)
+  tris = tris + m_dome.tri_count
+
+  # 7. Golden Spire & Finial Sphere
+  q3d.renderer_draw(ren, m_cyl, q3d.mat4_mul(q3d.mat4_translate(0.0, 4.72, 0.0), q3d.mat4_scale(0.045, 0.58, 0.045)), mat_gold)
+  q3d.renderer_draw(ren, m_sphere, q3d.mat4_mul(q3d.mat4_translate(0.0, 4.76, 0.0), q3d.mat4_scale(0.12, 0.12, 0.12)), mat_gold)
+  q3d.renderer_draw(ren, m_sphere, q3d.mat4_mul(q3d.mat4_translate(0.0, 5.04, 0.0), q3d.mat4_scale(0.09, 0.09, 0.09)), mat_gold)
+  tris = tris + m_cyl.tri_count + m_sphere.tri_count * 2
+
+  # 8. Two Intersecting Kinetic Metallic Torus Rings orbiting the Dome
+  mat_chrome = q3d.material(0.92, 0.95, 1.0, 0.98, 0.09, 0.0, 0)
+  r1 = q3d.mat4_mul(q3d.mat4_translate(0.0, 3.15, 0.0), q3d.mat4_mul(q3d.mat4_rotate_y(t * 0.55), q3d.mat4_rotate_x(0.46)))
+  q3d.renderer_draw(ren, m_torus, q3d.mat4_mul(r1, q3d.mat4_scale(2.55, 2.55, 2.55)), mat_chrome)
+  tris = tris + m_torus.tri_count
+
+  mat_copper = q3d.material(0.95, 0.52, 0.34, 0.94, 0.15, 0.0, 0)
+  r2 = q3d.mat4_mul(q3d.mat4_translate(0.0, 3.15, 0.0), q3d.mat4_mul(q3d.mat4_rotate_y(-t * 0.42 + 1.1), q3d.mat4_rotate_z(0.58)))
+  q3d.renderer_draw(ren, m_torus, q3d.mat4_mul(r2, q3d.mat4_scale(2.15, 2.15, 2.15)), mat_copper)
+  tris = tris + m_torus.tri_count
+
+  # 9. Four Corner Architectural Pillars + Levitating Glowing Gem Crystals
+  for i in 0..<4:
+    ang = ((i to double) * 1.57079632679) + 0.78539816339
+    px = m.math_cos(ang) * 4.25
+    pz = m.math_sin(ang) * 4.25
+    mat_pil = q3d.material(0.32, 0.36, 0.44, 0.22, 0.35, 0.0, 0)
+    q3d.renderer_draw(ren, m_octa, q3d.mat4_mul(q3d.mat4_translate(px, 0.85, pz), q3d.mat4_scale(0.34, 1.70, 0.34)), mat_pil)
+    q3d.renderer_draw(ren, m_octa, q3d.mat4_mul(q3d.mat4_translate(px, 1.74, pz), q3d.mat4_scale(0.46, 0.12, 0.46)), mat_gold)
+    tris = tris + m_octa.tri_count * 2
+
+    bob = 2.48 + 0.18 * m.math_sin(t * 2.1 + (i to double) * 1.5)
+    var cmat = q3d.material(0.18, 0.78, 1.0, 0.65, 0.10, 0.28, 0)
+    if i == 1:
+      cmat = q3d.material(0.18, 0.92, 0.56, 0.65, 0.10, 0.28, 0)
+    else if i == 2:
+      cmat = q3d.material(0.84, 0.36, 1.0, 0.65, 0.10, 0.28, 0)
+    else if i == 3:
+      cmat = q3d.material(1.0, 0.68, 0.20, 0.65, 0.10, 0.28, 0)
+    cm = q3d.mat4_mul(q3d.mat4_translate(px, bob, pz), q3d.mat4_rotate_y(t * 1.2 + (i to double)))
+    q3d.renderer_draw(ren, m_crystal, q3d.mat4_mul(cm, q3d.mat4_scale(0.42, 0.72, 0.42)), cmat)
+    tris = tris + m_crystal.tri_count
+
+  # 10. Six PBR Material Gallery Spheres arranged around the foreground plaza
+  for i in 0..<6:
+    ang = ((i to double) - 2.5) * 0.44 + 0.05
+    sx = m.math_sin(ang) * 5.25
+    sz = m.math_cos(ang) * 5.25
+    var smat = q3d.material(0.95, 0.97, 1.0, 0.99, 0.06, 0.0, 0)
+    if i == 1:
+      smat = q3d.material(0.98, 0.76, 0.24, 0.96, 0.14, 0.0, 0)
+    else if i == 2:
+      smat = q3d.material(0.88, 0.16, 0.24, 0.20, 0.12, 0.0, 0)
+    else if i == 3:
+      smat = q3d.material(0.12, 0.46, 0.94, 0.35, 0.14, 0.0, 0)
+    else if i == 4:
+      smat = q3d.material(0.14, 0.76, 0.46, 0.25, 0.16, 0.0, 0)
+    else if i == 5:
+      smat = q3d.material(0.92, 0.48, 0.32, 0.92, 0.20, 0.0, 0)
+    q3d.renderer_draw(ren, m_sphere, q3d.mat4_mul(q3d.mat4_translate(sx, 0.56, sz), q3d.mat4_scale(0.56, 0.56, 0.56)), smat)
+    tris = tris + m_sphere.tri_count
+
+  # 11. Visible Emissive Point Light Orbs
+  mat_orb1 = q3d.material(1.0, 0.75, 0.32, 0.0, 0.2, 2.2, 0)
+  mat_orb2 = q3d.material(0.28, 0.88, 1.0, 0.0, 0.2, 2.2, 0)
+  q3d.renderer_draw(ren, m_sphere, q3d.mat4_mul(q3d.mat4_translate(l1_pos.x to double, l1_pos.y to double, l1_pos.z to double), q3d.mat4_scale(0.16, 0.16, 0.16)), mat_orb1)
+  q3d.renderer_draw(ren, m_sphere, q3d.mat4_mul(q3d.mat4_translate(l2_pos.x to double, l2_pos.y to double, l2_pos.z to double), q3d.mat4_scale(0.16, 0.16, 0.16)), mat_orb2)
+  tris = tris + m_sphere.tri_count * 2
+
+  return tris
+
+main() -> int:
+  argc = env.arg_count()
+  var shot_path = ""
+  var shot_closeup = ""
+  var i = 1
+  while i < argc:
+    a = env.arg(i)
+    if a == "--shot" and i + 1 < argc:
+      shot_path = env.arg(i + 1)
+      i = i + 2
+    else if a == "--closeup" and i + 1 < argc:
+      shot_closeup = env.arg(i + 1)
+      i = i + 2
+    else:
+      i = i + 1
+
+  w = 1280
+  h = 800
+  if not ctx.ctx_init("Quds 3D Studio — Pure Quds OpenGL 3.3 Core PBR", w, h):
+    print "ERROR: Failed to initialize OpenGL context on " + ctx.ctx_backend_name()
+    return 1
+
+  r_ren = q3d.renderer_init(capture() (name: String) -> Ptr<void> => ctx.ctx_get_proc(name))
+  if r_ren.isError:
+    print "ERROR: " + r_ren.unwrapErr()
+    ctx.ctx_shutdown()
+    return 1
+  ren = r_ren.unwrap()
+
+  # Generate & upload procedural 3D meshes directly to GPU VAO/VBO/EBO
+  m_floor   = q3d.upload_mesh(q3d.build_ground_plane(28.0))
+  m_octa    = q3d.upload_mesh(q3d.build_prism(8, 1.0, 1.0))
+  m_cyl     = q3d.upload_mesh(q3d.build_prism(32, 1.0, 1.0))
+  m_dome    = q3d.upload_mesh(q3d.build_quds_dome(1.0, 1.0, 28, 48))
+  m_sphere  = q3d.upload_mesh(q3d.build_sphere(1.0, 24, 36))
+  m_torus   = q3d.upload_mesh(q3d.build_torus(1.0, 0.045, 56, 20))
+  m_crystal = q3d.upload_mesh(q3d.build_crystal(1.0, 1.0))
+
+  if shot_path.byteLength > 0 or shot_closeup.byteLength > 0:
+    # Benchmark 20 frames on GPU and save high-res screenshots
+    t0 = tm.monotonic_ms()
+    var tris = 0
+    for f in 0..<20:
+      ctx.ctx_poll_events()
+      tris = render_scene(ren, w, h, 1.35 + (f to double) * 0.02, 0.24, 11.6, 4.65, m_floor, m_octa, m_cyl, m_dome, m_sphere, m_torus, m_crystal)
+      ctx.ctx_swap_buffers()
+    dt = tm.monotonic_ms() - t0
+    avg_ms = if dt > 0: (dt / 20) else: 1
+    fps = if dt > 0: ((20 * 1000) / dt) else: 60
+
+    if shot_path.byteLength > 0:
+      render_scene(ren, w, h, 1.55, 0.24, 11.6, 4.65, m_floor, m_octa, m_cyl, m_dome, m_sphere, m_torus, m_crystal)
+      ok = q3d.renderer_save_bmp(shot_path, w, h)
+      ctx.ctx_swap_buffers()
+      print "Shot saved: " + shot_path + " ok={ok}"
+
+    if shot_closeup.byteLength > 0:
+      render_scene(ren, w, h, 2.65, -0.58, 7.6, 3.85, m_floor, m_octa, m_cyl, m_dome, m_sphere, m_torus, m_crystal)
+      ok2 = q3d.renderer_save_bmp(shot_closeup, w, h)
+      ctx.ctx_swap_buffers()
+      print "Closeup saved: " + shot_closeup + " ok={ok2}"
+
+    print "=== Quds 3D Studio GPU Benchmark ==="
+    print "Platform:  " + ctx.ctx_backend_name()
+    print "Renderer:  " + ren.gl_renderer
+    print "GL Ver:    " + ren.gl_version
+    print "Triangles: {tris} per frame"
+    print "20 Frames: {dt} ms (~{avg_ms} ms/frame, ~{fps} FPS)"
+  else:
+    var t = 0.0
+    var angle = 0.28
+    while ctx.ctx_poll_events():
+      k = ctx.ctx_last_key()
+      if k == 0xFF51 or k == 37: angle = angle - 0.08
+      if k == 0xFF53 or k == 39: angle = angle + 0.08
+      cw = ctx.ctx_width()
+      ch = ctx.ctx_height()
+      render_scene(ren, cw, ch, t, angle, 10.2, 4.35, m_floor, m_octa, m_cyl, m_dome, m_sphere, m_torus, m_crystal)
+      ctx.ctx_swap_buffers()
+      t = t + 0.016
+      angle = angle + 0.004
+
+  q3d.free_mesh(m_floor)
+  q3d.free_mesh(m_octa)
+  q3d.free_mesh(m_cyl)
+  q3d.free_mesh(m_dome)
+  q3d.free_mesh(m_sphere)
+  q3d.free_mesh(m_torus)
+  q3d.free_mesh(m_crystal)
+  q3d.renderer_shutdown(ren)
+  ctx.ctx_shutdown()
+  return 0

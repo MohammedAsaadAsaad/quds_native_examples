@@ -1,0 +1,212 @@
+# quds_3d_linux — 100% Pure Quds X11 + GLX OpenGL Context Provider
+# Zero C files, zero header files! Loads libGL.so.1 dynamically at runtime via std/dynlib.
+
+use std/dynlib as dynlib
+
+extern "C":
+  XOpenDisplay(name: Ptr<u8>) -> Ptr<void>
+  XCloseDisplay(dpy: Ptr<void>) -> c_int
+  XDefaultScreen(dpy: Ptr<void>) -> c_int
+  XRootWindow(dpy: Ptr<void>, scr: c_int) -> u64
+  XCreateColormap(dpy: Ptr<void>, win: u64, visual: Ptr<void>, alloc_mode: c_int) -> u64
+  XCreateWindow(dpy: Ptr<void>, parent: u64, x: c_int, y: c_int, w: u32, h: u32, border_w: u32, depth: c_int, wclass: u32, visual: Ptr<void>, vmask: u64, attrs: Ptr<void>) -> u64
+  XDestroyWindow(dpy: Ptr<void>, win: u64) -> c_int
+  XFreeColormap(dpy: Ptr<void>, cmap: u64) -> c_int
+  XFree(ptr: Ptr<void>) -> c_int
+  XStoreName(dpy: Ptr<void>, win: u64, title: Ptr<u8>) -> c_int
+  XMapWindow(dpy: Ptr<void>, win: u64) -> c_int
+  XFlush(dpy: Ptr<void>) -> c_int
+  XSync(dpy: Ptr<void>, discard: c_int) -> c_int
+  XInternAtom(dpy: Ptr<void>, name: Ptr<u8>, only_if_exists: c_int) -> u64
+  XSetWMProtocols(dpy: Ptr<void>, win: u64, protocols: Ptr<u64>, count: c_int) -> c_int
+  XPending(dpy: Ptr<void>) -> c_int
+  XNextEvent(dpy: Ptr<void>, ev: Ptr<XEvent3D>) -> c_int
+  XLookupKeysym(ev: Ptr<void>, idx: c_int) -> u64
+
+union XEvent3D:
+  ev_type: i32
+  raw: [u8; 192]
+
+# GLX dynamic function pointers (loaded from libGL.so.1 via std/dynlib!)
+static var g_gl_lib: Ptr<void> = null
+static var g_glXChooseVisual: CFn<(Ptr<void>, c_int, Ptr<c_int>) -> Ptr<void>> = null
+static var g_glXCreateContext: CFn<(Ptr<void>, Ptr<void>, Ptr<void>, c_int) -> Ptr<void>> = null
+static var g_glXMakeCurrent: CFn<(Ptr<void>, u64, Ptr<void>) -> c_int> = null
+static var g_glXSwapBuffers: CFn<(Ptr<void>, u64) -> void> = null
+static var g_glXDestroyContext: CFn<(Ptr<void>, Ptr<void>) -> void> = null
+static var g_glXGetProcAddress: CFn<(Ptr<u8>) -> Ptr<void>> = null
+
+static var g_dpy: Ptr<void> = null
+static var g_win: u64 = 0 to u64
+static var g_cmap: u64 = 0 to u64
+static var g_ctx: Ptr<void> = null
+static var g_wm_delete: u64 = 0 to u64
+static var g_running: bool = false
+static var g_w: int = 1280
+static var g_h: int = 800
+static var g_last_key: int = 0
+
+# GLX attributes
+const GLX_RGBA: c_int       = 4 to c_int
+const GLX_DOUBLEBUFFER: c_int = 5 to c_int
+const GLX_RED_SIZE: c_int   = 8 to c_int
+const GLX_GREEN_SIZE: c_int = 9 to c_int
+const GLX_BLUE_SIZE: c_int  = 10 to c_int
+const GLX_DEPTH_SIZE: c_int = 12 to c_int
+
+public ctx_init(title: String, width: int, height: int) -> bool:
+  # 1. Load libGL.so.1 dynamically at runtime using std/dynlib
+  var res = dynlib.open("libGL.so.1")
+  if res.isError:
+    res = dynlib.open("libGL.so")
+  if res.isError:
+    return false
+  lib = res.unwrap()
+  g_gl_lib = lib.handle
+
+  unsafe:
+    g_glXChooseVisual = lib.sym("glXChooseVisual") to CFn<(Ptr<void>, c_int, Ptr<c_int>) -> Ptr<void>>
+    g_glXCreateContext = lib.sym("glXCreateContext") to CFn<(Ptr<void>, Ptr<void>, Ptr<void>, c_int) -> Ptr<void>>
+    g_glXMakeCurrent = lib.sym("glXMakeCurrent") to CFn<(Ptr<void>, u64, Ptr<void>) -> c_int>
+    g_glXSwapBuffers = lib.sym("glXSwapBuffers") to CFn<(Ptr<void>, u64) -> void>
+    g_glXDestroyContext = lib.sym("glXDestroyContext") to CFn<(Ptr<void>, Ptr<void>) -> void>
+    var gpa = lib.sym("glXGetProcAddressARB")
+    if gpa == null:
+      gpa = lib.sym("glXGetProcAddress")
+    g_glXGetProcAddress = gpa to CFn<(Ptr<u8>) -> Ptr<void>>
+
+    if g_glXChooseVisual == null or g_glXCreateContext == null or g_glXMakeCurrent == null or g_glXSwapBuffers == null:
+      return false
+
+    g_dpy = XOpenDisplay(null)
+    if g_dpy == null:
+      return false
+    scr = XDefaultScreen(g_dpy)
+    root = XRootWindow(g_dpy, scr)
+
+    var attribs: [c_int; 11] = [
+      GLX_RGBA,
+      GLX_DOUBLEBUFFER,
+      GLX_RED_SIZE, 8 to c_int,
+      GLX_GREEN_SIZE, 8 to c_int,
+      GLX_BLUE_SIZE, 8 to c_int,
+      GLX_DEPTH_SIZE, 24 to c_int,
+      0 to c_int
+    ]
+    vi = g_glXChooseVisual(g_dpy, scr, attribs.asPtr())
+    if vi == null:
+      return false
+
+    # Read XVisualInfo fields (verified x86_64 offsets: visual=0, depth=20)
+    vi_bytes = vi to Ptr<u8>
+    visual_ptr = (vi_bytes to Ptr<Ptr<void>>).read()
+    depth = ((vi_bytes.offset(20)) to Ptr<i32>).read()
+
+    g_cmap = XCreateColormap(g_dpy, root, visual_ptr, 0 to c_int)
+
+    # XSetWindowAttributes (112 bytes: border_pixel=24, event_mask=72, colormap=96)
+    var swa: [u8; 112] = [0 to u8; 112]
+    swa_p = swa.asPtr()
+    # ExposureMask(0x8000) | KeyPressMask(0x1) | StructureNotifyMask(0x20000)
+    ((swa_p.offset(72)) to Ptr<u64>).write(0x28001 to u64)
+    ((swa_p.offset(96)) to Ptr<u64>).write(g_cmap)
+
+    # CWBorderPixel(0x8) | CWEventMask(0x800) | CWColormap(0x2000) = 0x2808
+    g_w = width
+    g_h = height
+    g_win = XCreateWindow(g_dpy, root, 0 to c_int, 0 to c_int, width to u32, height to u32, 0 to u32, depth to c_int, 1 to u32, visual_ptr, 0x2808 to u64, swa_p to Ptr<void>)
+    if g_win == (0 to u64):
+      XFree(vi)
+      return false
+
+    XStoreName(g_dpy, g_win, title.asCStr())
+    g_wm_delete = XInternAtom(g_dpy, "WM_DELETE_WINDOW".asCStr(), 0 to c_int)
+    var protos: [u64; 1] = [g_wm_delete]
+    XSetWMProtocols(g_dpy, g_win, protos.asPtr(), 1 to c_int)
+
+    g_ctx = g_glXCreateContext(g_dpy, vi, null, 1 to c_int)
+    XFree(vi)
+    if g_ctx == null:
+      return false
+
+    XMapWindow(g_dpy, g_win)
+    XSync(g_dpy, 0 to c_int)
+
+    if g_glXMakeCurrent(g_dpy, g_win, g_ctx) == (0 to c_int):
+      return false
+
+  g_running = true
+  return true
+
+public ctx_get_proc(name: String) -> Ptr<void>:
+  unsafe:
+    if g_glXGetProcAddress != null:
+      p = g_glXGetProcAddress(name.asCStr())
+      if p != null:
+        return p
+  if g_gl_lib != null:
+    lib = dynlib.DynLib(handle: g_gl_lib)
+    return lib.sym(name)
+  return null
+
+public ctx_poll_events() -> bool:
+  if not g_running or g_dpy == null:
+    return false
+  g_last_key = 0
+  unsafe:
+    while XPending(g_dpy) > (0 to c_int):
+      var ev = XEvent3D()
+      XNextEvent(g_dpy, addr_of(ev))
+      et = ev.ev_type to int
+      if et == 2:
+        # KeyPress
+        ks = XLookupKeysym(addr_of(ev) to Ptr<void>, 0 to c_int) to int
+        g_last_key = ks
+        if ks == 0xFF1B:
+          g_running = false
+      else if et == 22:
+        # ConfigureNotify (width=56, height=60)
+        nw = ((ev.raw.asPtr().offset(56)) to Ptr<i32>).read() to int
+        nh = ((ev.raw.asPtr().offset(60)) to Ptr<i32>).read() to int
+        if nw > 32 and nh > 32:
+          g_w = nw
+          g_h = nh
+      else if et == 33:
+        # ClientMessage (data.l[0]=56)
+        atom = ((ev.raw.asPtr().offset(56)) to Ptr<u64>).read()
+        if atom == g_wm_delete:
+          g_running = false
+  return g_running
+
+public ctx_swap_buffers() -> void:
+  unsafe:
+    if g_dpy != null and g_win != (0 to u64) and g_glXSwapBuffers != null:
+      g_glXSwapBuffers(g_dpy, g_win)
+      XFlush(g_dpy)
+
+public ctx_width() -> int = g_w
+public ctx_height() -> int = g_h
+public ctx_last_key() -> int = g_last_key
+public ctx_backend_name() -> String = "Linux (X11 + GLX via std/dynlib)"
+
+public ctx_shutdown() -> void:
+  g_running = false
+  unsafe:
+    if g_dpy != null:
+      if g_glXMakeCurrent != null:
+        g_glXMakeCurrent(g_dpy, 0 to u64, null)
+      if g_ctx != null and g_glXDestroyContext != null:
+        g_glXDestroyContext(g_dpy, g_ctx)
+        g_ctx = null
+      if g_win != (0 to u64):
+        XDestroyWindow(g_dpy, g_win)
+        g_win = 0 to u64
+      if g_cmap != (0 to u64):
+        XFreeColormap(g_dpy, g_cmap)
+        g_cmap = 0 to u64
+      XCloseDisplay(g_dpy)
+      g_dpy = null
+  if g_gl_lib != null:
+    lib = dynlib.DynLib(handle: g_gl_lib)
+    lib.close()
+    g_gl_lib = null

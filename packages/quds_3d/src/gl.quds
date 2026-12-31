@@ -1,0 +1,247 @@
+# quds_3d/gl — 100% Pure Quds OpenGL 3.3 Core Dynamic Function Loader & GPU Wrappers
+# Zero C files, zero OpenGL headers! Every GPU function pointer is loaded at runtime
+# into static var CFn<stdcall ...> slots via get_proc_address.
+
+use std/fs as fs
+
+# OpenGL Constants
+public const GL_DEPTH_BUFFER_BIT: u32    = 0x00000100 to u32
+public const GL_COLOR_BUFFER_BIT: u32    = 0x00004000 to u32
+public const GL_TRIANGLES: u32           = 0x0004 to u32
+public const GL_LESS: u32                = 0x0201 to u32
+public const GL_LEQUAL: u32              = 0x0203 to u32
+public const GL_SRC_ALPHA: u32           = 0x0302 to u32
+public const GL_ONE_MINUS_SRC_ALPHA: u32 = 0x0303 to u32
+public const GL_BACK: u32                = 0x0405 to u32
+public const GL_CULL_FACE: u32           = 0x0B44 to u32
+public const GL_DEPTH_TEST: u32          = 0x0B71 to u32
+public const GL_BLEND: u32               = 0x0BE2 to u32
+public const GL_UNSIGNED_BYTE: u32       = 0x1401 to u32
+public const GL_UNSIGNED_INT: u32        = 0x1405 to u32
+public const GL_FLOAT: u32               = 0x1406 to u32
+public const GL_RGB: u32                 = 0x1907 to u32
+public const GL_RGBA: u32                = 0x1908 to u32
+public const GL_VENDOR: u32              = 0x1F00 to u32
+public const GL_RENDERER: u32            = 0x1F01 to u32
+public const GL_VERSION: u32             = 0x1F02 to u32
+public const GL_ARRAY_BUFFER: u32        = 0x8892 to u32
+public const GL_ELEMENT_ARRAY_BUFFER: u32 = 0x8893 to u32
+public const GL_STATIC_DRAW: u32         = 0x88E4 to u32
+public const GL_FRAGMENT_SHADER: u32     = 0x8B30 to u32
+public const GL_VERTEX_SHADER: u32       = 0x8B31 to u32
+public const GL_COMPILE_STATUS: u32      = 0x8B81 to u32
+public const GL_LINK_STATUS: u32         = 0x8B82 to u32
+public const GL_PACK_ALIGNMENT: u32      = 0x0D05 to u32
+
+# Dynamic GPU Function Pointer Table (populated at runtime!)
+public static var glViewport: CFn<stdcall (i32, i32, i32, i32) -> void> = null
+public static var glClearColor: CFn<stdcall (f32, f32, f32, f32) -> void> = null
+public static var glClear: CFn<stdcall (u32) -> void> = null
+public static var glEnable: CFn<stdcall (u32) -> void> = null
+public static var glDisable: CFn<stdcall (u32) -> void> = null
+public static var glDepthFunc: CFn<stdcall (u32) -> void> = null
+public static var glDepthMask: CFn<stdcall (u8) -> void> = null
+public static var glCullFace: CFn<stdcall (u32) -> void> = null
+public static var glBlendFunc: CFn<stdcall (u32, u32) -> void> = null
+public static var glPixelStorei: CFn<stdcall (u32, i32) -> void> = null
+public static var glGetString: CFn<stdcall (u32) -> Ptr<u8>> = null
+public static var glFinish: CFn<stdcall () -> void> = null
+public static var glReadPixels: CFn<stdcall (i32, i32, i32, i32, u32, u32, Ptr<void>) -> void> = null
+
+public static var glCreateShader: CFn<stdcall (u32) -> u32> = null
+public static var glShaderSource: CFn<stdcall (u32, i32, Ptr<Ptr<u8>>, Ptr<i32>) -> void> = null
+public static var glCompileShader: CFn<stdcall (u32) -> void> = null
+public static var glGetShaderiv: CFn<stdcall (u32, u32, Ptr<i32>) -> void> = null
+public static var glGetShaderInfoLog: CFn<stdcall (u32, i32, Ptr<i32>, Ptr<u8>) -> void> = null
+public static var glDeleteShader: CFn<stdcall (u32) -> void> = null
+
+public static var glCreateProgram: CFn<stdcall () -> u32> = null
+public static var glAttachShader: CFn<stdcall (u32, u32) -> void> = null
+public static var glLinkProgram: CFn<stdcall (u32) -> void> = null
+public static var glGetProgramiv: CFn<stdcall (u32, u32, Ptr<i32>) -> void> = null
+public static var glGetProgramInfoLog: CFn<stdcall (u32, i32, Ptr<i32>, Ptr<u8>) -> void> = null
+public static var glUseProgram: CFn<stdcall (u32) -> void> = null
+public static var glDeleteProgram: CFn<stdcall (u32) -> void> = null
+
+public static var glGetUniformLocation: CFn<stdcall (u32, Ptr<u8>) -> i32> = null
+public static var glUniform1i: CFn<stdcall (i32, i32) -> void> = null
+public static var glUniform1f: CFn<stdcall (i32, f32) -> void> = null
+public static var glUniform3f: CFn<stdcall (i32, f32, f32, f32) -> void> = null
+public static var glUniformMatrix4fv: CFn<stdcall (i32, i32, u8, Ptr<f32>) -> void> = null
+
+public static var glGenVertexArrays: CFn<stdcall (i32, Ptr<u32>) -> void> = null
+public static var glBindVertexArray: CFn<stdcall (u32) -> void> = null
+public static var glDeleteVertexArrays: CFn<stdcall (i32, Ptr<u32>) -> void> = null
+public static var glGenBuffers: CFn<stdcall (i32, Ptr<u32>) -> void> = null
+public static var glBindBuffer: CFn<stdcall (u32, u32) -> void> = null
+public static var glBufferData: CFn<stdcall (u32, isize, Ptr<void>, u32) -> void> = null
+public static var glDeleteBuffers: CFn<stdcall (i32, Ptr<u32>) -> void> = null
+public static var glEnableVertexAttribArray: CFn<stdcall (u32) -> void> = null
+public static var glVertexAttribPointer: CFn<stdcall (u32, i32, u32, u8, i32, Ptr<void>) -> void> = null
+public static var glDrawElements: CFn<stdcall (u32, i32, u32, Ptr<void>) -> void> = null
+
+public gl_load_all(loader: (String) -> Ptr<void>) -> bool:
+  unsafe:
+    glViewport = loader("glViewport") to CFn<stdcall (i32, i32, i32, i32) -> void>
+    glClearColor = loader("glClearColor") to CFn<stdcall (f32, f32, f32, f32) -> void>
+    glClear = loader("glClear") to CFn<stdcall (u32) -> void>
+    glEnable = loader("glEnable") to CFn<stdcall (u32) -> void>
+    glDisable = loader("glDisable") to CFn<stdcall (u32) -> void>
+    glDepthFunc = loader("glDepthFunc") to CFn<stdcall (u32) -> void>
+    glDepthMask = loader("glDepthMask") to CFn<stdcall (u8) -> void>
+    glCullFace = loader("glCullFace") to CFn<stdcall (u32) -> void>
+    glBlendFunc = loader("glBlendFunc") to CFn<stdcall (u32, u32) -> void>
+    glPixelStorei = loader("glPixelStorei") to CFn<stdcall (u32, i32) -> void>
+    glGetString = loader("glGetString") to CFn<stdcall (u32) -> Ptr<u8>>
+    glFinish = loader("glFinish") to CFn<stdcall () -> void>
+    glReadPixels = loader("glReadPixels") to CFn<stdcall (i32, i32, i32, i32, u32, u32, Ptr<void>) -> void>
+
+    glCreateShader = loader("glCreateShader") to CFn<stdcall (u32) -> u32>
+    glShaderSource = loader("glShaderSource") to CFn<stdcall (u32, i32, Ptr<Ptr<u8>>, Ptr<i32>) -> void>
+    glCompileShader = loader("glCompileShader") to CFn<stdcall (u32) -> void>
+    glGetShaderiv = loader("glGetShaderiv") to CFn<stdcall (u32, u32, Ptr<i32>) -> void>
+    glGetShaderInfoLog = loader("glGetShaderInfoLog") to CFn<stdcall (u32, i32, Ptr<i32>, Ptr<u8>) -> void>
+    glDeleteShader = loader("glDeleteShader") to CFn<stdcall (u32) -> void>
+
+    glCreateProgram = loader("glCreateProgram") to CFn<stdcall () -> u32>
+    glAttachShader = loader("glAttachShader") to CFn<stdcall (u32, u32) -> void>
+    glLinkProgram = loader("glLinkProgram") to CFn<stdcall (u32) -> void>
+    glGetProgramiv = loader("glGetProgramiv") to CFn<stdcall (u32, u32, Ptr<i32>) -> void>
+    glGetProgramInfoLog = loader("glGetProgramInfoLog") to CFn<stdcall (u32, i32, Ptr<i32>, Ptr<u8>) -> void>
+    glUseProgram = loader("glUseProgram") to CFn<stdcall (u32) -> void>
+    glDeleteProgram = loader("glDeleteProgram") to CFn<stdcall (u32) -> void>
+
+    glGetUniformLocation = loader("glGetUniformLocation") to CFn<stdcall (u32, Ptr<u8>) -> i32>
+    glUniform1i = loader("glUniform1i") to CFn<stdcall (i32, i32) -> void>
+    glUniform1f = loader("glUniform1f") to CFn<stdcall (i32, f32) -> void>
+    glUniform3f = loader("glUniform3f") to CFn<stdcall (i32, f32, f32, f32) -> void>
+    glUniformMatrix4fv = loader("glUniformMatrix4fv") to CFn<stdcall (i32, i32, u8, Ptr<f32>) -> void>
+
+    glGenVertexArrays = loader("glGenVertexArrays") to CFn<stdcall (i32, Ptr<u32>) -> void>
+    glBindVertexArray = loader("glBindVertexArray") to CFn<stdcall (u32) -> void>
+    glDeleteVertexArrays = loader("glDeleteVertexArrays") to CFn<stdcall (i32, Ptr<u32>) -> void>
+    glGenBuffers = loader("glGenBuffers") to CFn<stdcall (i32, Ptr<u32>) -> void>
+    glBindBuffer = loader("glBindBuffer") to CFn<stdcall (u32, u32) -> void>
+    glBufferData = loader("glBufferData") to CFn<stdcall (u32, isize, Ptr<void>, u32) -> void>
+    glDeleteBuffers = loader("glDeleteBuffers") to CFn<stdcall (i32, Ptr<u32>) -> void>
+    glEnableVertexAttribArray = loader("glEnableVertexAttribArray") to CFn<stdcall (u32) -> void>
+    glVertexAttribPointer = loader("glVertexAttribPointer") to CFn<stdcall (u32, i32, u32, u8, i32, Ptr<void>) -> void>
+    glDrawElements = loader("glDrawElements") to CFn<stdcall (u32, i32, u32, Ptr<void>) -> void>
+
+  if glViewport == null or glCreateShader == null or glCreateProgram == null or glGenVertexArrays == null or glGenBuffers == null:
+    return false
+  return true
+
+public gl_info_string(tag: u32) -> String:
+  if glGetString == null:
+    return "Unknown"
+  unsafe:
+    p = glGetString(tag)
+    if p == null:
+      return "Unknown"
+    return cstr_to_string(p)
+
+public gl_compile_shader(kind: u32, src: String) -> Result<u32, String>:
+  unsafe:
+    sh = glCreateShader(kind)
+    var ptrs: [Ptr<u8>; 1] = [src.asCStr()]
+    var lens: [i32; 1] = [src.byteLength to i32]
+    glShaderSource(sh, 1 to i32, ptrs.asPtr(), lens.asPtr())
+    glCompileShader(sh)
+    var ok: i32 = 0 to i32
+    glGetShaderiv(sh, GL_COMPILE_STATUS, addr_of(ok))
+    if ok == (0 to i32):
+      var log_buf: [u8; 1024] = [0 to u8; 1024]
+      var log_len: i32 = 0 to i32
+      glGetShaderInfoLog(sh, 1023 to i32, addr_of(log_len), log_buf.asPtr())
+      msg = cstr_to_string(log_buf.asPtr())
+      glDeleteShader(sh)
+      return Err(msg)
+    return Ok(sh)
+
+public gl_link_program(vert_src: String, frag_src: String) -> Result<u32, String>:
+  vr = gl_compile_shader(GL_VERTEX_SHADER, vert_src)
+  if vr.isError:
+    return Err("Vertex shader: " + vr.unwrapErr())
+  fr = gl_compile_shader(GL_FRAGMENT_SHADER, frag_src)
+  if fr.isError:
+    unsafe:
+      glDeleteShader(vr.unwrap())
+    return Err("Fragment shader: " + fr.unwrapErr())
+  vs = vr.unwrap()
+  fs_id = fr.unwrap()
+  unsafe:
+    prog = glCreateProgram()
+    glAttachShader(prog, vs)
+    glAttachShader(prog, fs_id)
+    glLinkProgram(prog)
+    glDeleteShader(vs)
+    glDeleteShader(fs_id)
+    var ok: i32 = 0 to i32
+    glGetProgramiv(prog, GL_LINK_STATUS, addr_of(ok))
+    if ok == (0 to i32):
+      var log_buf: [u8; 1024] = [0 to u8; 1024]
+      var log_len: i32 = 0 to i32
+      glGetProgramInfoLog(prog, 1023 to i32, addr_of(log_len), log_buf.asPtr())
+      msg = cstr_to_string(log_buf.asPtr())
+      glDeleteProgram(prog)
+      return Err("Program link: " + msg)
+    return Ok(prog)
+
+# Read GPU framebuffer via glReadPixels and save as 24-bit BMP (100% pure Quds)
+public gl_save_bmp(path: String, w: int, h: int) -> bool:
+  if glReadPixels == null or w <= 0 or h <= 0:
+    return false
+  var pixels: List<u8> = []
+  pixels.resize(w * h * 3, 0 to u8)
+  unsafe:
+    if glFinish != null:
+      glFinish()
+    if glPixelStorei != null:
+      glPixelStorei(GL_PACK_ALIGNMENT, 1 to i32)
+    glReadPixels(0 to i32, 0 to i32, w to i32, h to i32, GL_RGB, GL_UNSIGNED_BYTE, pixels.asPtr() to Ptr<void>)
+
+  row_stride = (w * 3 + 3) & (~3)
+  img_size = row_stride * h
+  file_size = 54 + img_size
+
+  var out: List<u8> = []
+  out.resize(file_size, 0 to u8)
+  # BMP File Header (14 bytes)
+  out[0] = 66 to u8
+  out[1] = 77 to u8
+  out[2] = (file_size & 0xFF) to u8
+  out[3] = ((file_size >> 8) & 0xFF) to u8
+  out[4] = ((file_size >> 16) & 0xFF) to u8
+  out[5] = ((file_size >> 24) & 0xFF) to u8
+  out[10] = 54 to u8
+  # DIB Header (40 bytes) — glReadPixels is already bottom-up, matching standard BMP!
+  out[14] = 40 to u8
+  out[18] = (w & 0xFF) to u8
+  out[19] = ((w >> 8) & 0xFF) to u8
+  out[20] = ((w >> 16) & 0xFF) to u8
+  out[21] = ((w >> 24) & 0xFF) to u8
+  out[22] = (h & 0xFF) to u8
+  out[23] = ((h >> 8) & 0xFF) to u8
+  out[24] = ((h >> 16) & 0xFF) to u8
+  out[25] = ((h >> 24) & 0xFF) to u8
+  out[26] = 1 to u8
+  out[28] = 24 to u8
+  out[34] = (img_size & 0xFF) to u8
+  out[35] = ((img_size >> 8) & 0xFF) to u8
+  out[36] = ((img_size >> 16) & 0xFF) to u8
+  out[37] = ((img_size >> 24) & 0xFF) to u8
+
+  for y in 0..<h:
+    src_row = y * w * 3
+    dst_row = 54 + y * row_stride
+    for x in 0..<w:
+      si = src_row + x * 3
+      di = dst_row + x * 3
+      # RGB -> BGR
+      out[di] = pixels[si + 2]
+      out[di + 1] = pixels[si + 1]
+      out[di + 2] = pixels[si]
+
+  wr = fs.write_bytes(path, out.asSlice())
+  return wr.isOk

@@ -1,0 +1,226 @@
+# quds_3d/mesh — Procedural 3D Geometry Generators (Positions, Smooth Normals, UVs)
+# Vertex layout: 8 floats per vertex [px, py, pz, nx, ny, nz, u, v] (32 bytes stride)
+
+use std/math as m
+use math3d as m3
+
+public value class MeshData:
+  verts: List<f32>
+  indices: List<u32>
+
+push_vert(mut verts: List<f32>, px: double, py: double, pz: double, nx: double, ny: double, nz: double, u: double, v: double) -> void:
+  verts.add(px to f32)
+  verts.add(py to f32)
+  verts.add(pz to f32)
+  verts.add(nx to f32)
+  verts.add(ny to f32)
+  verts.add(nz to f32)
+  verts.add(u to f32)
+  verts.add(v to f32)
+
+push_tri(mut indices: List<u32>, a: int, b: int, c: int) -> void:
+  indices.add(a to u32)
+  indices.add(b to u32)
+  indices.add(c to u32)
+
+# Smooth UV Sphere
+public build_sphere(radius: double, stacks: int, slices: int) -> MeshData:
+  var verts: List<f32> = []
+  var indices: List<u32> = []
+  pi = 3.141592653589793
+  for i in 0..stacks:
+    v = (i to double) / (stacks to double)
+    phi = v * pi
+    sp = m.math_sin(phi)
+    cp = m.math_cos(phi)
+    for j in 0..slices:
+      u = (j to double) / (slices to double)
+      theta = u * 2.0 * pi
+      nx = sp * m.math_cos(theta)
+      ny = cp
+      nz = sp * m.math_sin(theta)
+      push_vert(verts, nx * radius, ny * radius, nz * radius, nx, ny, nz, u, v)
+  stride = slices + 1
+  for i in 0..<stacks:
+    for j in 0..<slices:
+      a = i * stride + j
+      b = a + 1
+      c = (i + 1) * stride + j
+      d = c + 1
+      push_tri(indices, a, b, c)
+      push_tri(indices, b, d, c)
+  return MeshData(verts: verts, indices: indices)
+
+# Smooth Architectural Dome (slightly pointed golden dome profile!)
+public build_quds_dome(radius: double, height: double, stacks: int, slices: int) -> MeshData:
+  var verts: List<f32> = []
+  var indices: List<u32> = []
+  pi = 3.141592653589793
+  for i in 0..stacks:
+    t = (i to double) / (stacks to double)
+    # Slightly pointed dome curve (onion-free classical hemispherical-pointed profile)
+    ang = t * (pi * 0.5)
+    ca = m.math_cos(ang)
+    sa = m.math_sin(ang)
+    # Slight bulb near base + graceful taper near apex
+    r_ring = radius * (ca * (1.0 + 0.08 * sa))
+    y_ring = height * sa
+    # Approximate radial/vertical tangent normal
+    dr = -radius * (sa - 0.08 * (ca * ca - sa * sa))
+    dy = height * ca
+    nlen = m.math_sqrt(dr * dr + dy * dy)
+    nr = if nlen > 0.0001: (dy / nlen) else: 0.0
+    ny = if nlen > 0.0001: (-dr / nlen) else: 1.0
+    for j in 0..slices:
+      u = (j to double) / (slices to double)
+      theta = u * 2.0 * pi
+      ct = m.math_cos(theta)
+      st = m.math_sin(theta)
+      push_vert(verts, r_ring * ct, y_ring, r_ring * st, nr * ct, ny, nr * st, u, t)
+  stride = slices + 1
+  for i in 0..<stacks:
+    for j in 0..<slices:
+      a = i * stride + j
+      b = a + 1
+      c = (i + 1) * stride + j
+      d = c + 1
+      push_tri(indices, a, c, b)
+      push_tri(indices, b, c, d)
+  return MeshData(verts: verts, indices: indices)
+
+# Smooth Torus Ring
+public build_torus(major_r: double, minor_r: double, seg_u: int, seg_v: int) -> MeshData:
+  var verts: List<f32> = []
+  var indices: List<u32> = []
+  tau = 6.283185307179586
+  for i in 0..seg_u:
+    fu = (i to double) / (seg_u to double)
+    u = fu * tau
+    cu = m.math_cos(u)
+    su = m.math_sin(u)
+    for j in 0..seg_v:
+      fv = (j to double) / (seg_v to double)
+      v = fv * tau
+      cv = m.math_cos(v)
+      sv = m.math_sin(v)
+      rr = major_r + minor_r * cv
+      px = rr * cu
+      py = minor_r * sv
+      pz = rr * su
+      nx = cv * cu
+      ny = sv
+      nz = cv * su
+      push_vert(verts, px, py, pz, nx, ny, nz, fu, fv)
+  stride = seg_v + 1
+  for i in 0..<seg_u:
+    for j in 0..<seg_v:
+      a = i * stride + j
+      b = a + 1
+      c = (i + 1) * stride + j
+      d = c + 1
+      push_tri(indices, a, c, b)
+      push_tri(indices, b, c, d)
+  return MeshData(verts: verts, indices: indices)
+
+# Regular N-sided Prism (e.g. Octagonal base / column / pedestal) with crisp flat normals
+public build_prism(sides: int, radius: double, height: double) -> MeshData:
+  var verts: List<f32> = []
+  var indices: List<u32> = []
+  tau = 6.283185307179586
+  hh = height * 0.5
+  var base_idx = 0
+
+  # Side faces (flat normals for crisp architectural edges)
+  for i in 0..<sides:
+    a0 = ((i to double) + 0.5) * tau / (sides to double)
+    a1 = (((i + 1) to double) + 0.5) * tau / (sides to double)
+    x0 = radius * m.math_cos(a0)
+    z0 = radius * m.math_sin(a0)
+    x1 = radius * m.math_cos(a1)
+    z1 = radius * m.math_sin(a1)
+    am = (a0 + a1) * 0.5
+    nx = m.math_cos(am)
+    nz = m.math_sin(am)
+    u0 = (i to double) / (sides to double)
+    u1 = ((i + 1) to double) / (sides to double)
+    push_vert(verts, x0, -hh, z0, nx, 0.0, nz, u0, 0.0)
+    push_vert(verts, x1, -hh, z1, nx, 0.0, nz, u1, 0.0)
+    push_vert(verts, x1,  hh, z1, nx, 0.0, nz, u1, 1.0)
+    push_vert(verts, x0,  hh, z0, nx, 0.0, nz, u0, 1.0)
+    push_tri(indices, base_idx, base_idx + 2, base_idx + 1)
+    push_tri(indices, base_idx, base_idx + 3, base_idx + 2)
+    base_idx = base_idx + 4
+
+  # Top cap
+  top_c = base_idx
+  push_vert(verts, 0.0, hh, 0.0, 0.0, 1.0, 0.0, 0.5, 0.5)
+  base_idx = base_idx + 1
+  for i in 0..sides:
+    ang = ((i to double) + 0.5) * tau / (sides to double)
+    cx = m.math_cos(ang)
+    sz = m.math_sin(ang)
+    push_vert(verts, radius * cx, hh, radius * sz, 0.0, 1.0, 0.0, 0.5 + 0.5 * cx, 0.5 + 0.5 * sz)
+  for i in 0..<sides:
+    push_tri(indices, top_c, base_idx + i + 1, base_idx + i)
+  base_idx = base_idx + sides + 1
+
+  # Bottom cap
+  bot_c = base_idx
+  push_vert(verts, 0.0, -hh, 0.0, 0.0, -1.0, 0.0, 0.5, 0.5)
+  base_idx = base_idx + 1
+  for i in 0..sides:
+    ang = ((i to double) + 0.5) * tau / (sides to double)
+    cx = m.math_cos(ang)
+    sz = m.math_sin(ang)
+    push_vert(verts, radius * cx, -hh, radius * sz, 0.0, -1.0, 0.0, 0.5 + 0.5 * cx, 0.5 + 0.5 * sz)
+  for i in 0..<sides:
+    push_tri(indices, bot_c, base_idx + i, base_idx + i + 1)
+
+  return MeshData(verts: verts, indices: indices)
+
+# Faceted Octahedral Crystal (sharp gem faces)
+public build_crystal(radius: double, height: double) -> MeshData:
+  var verts: List<f32> = []
+  var indices: List<u32> = []
+  sides = 6
+  tau = 6.283185307179586
+  top = m3.vec3(0.0, height, 0.0)
+  bot = m3.vec3(0.0, -height, 0.0)
+  var idx = 0
+
+  for i in 0..<sides:
+    a0 = (i to double) * tau / (sides to double)
+    a1 = ((i + 1) to double) * tau / (sides to double)
+    p0 = m3.vec3(radius * m.math_cos(a0), 0.0, radius * m.math_sin(a0))
+    p1 = m3.vec3(radius * m.math_cos(a1), 0.0, radius * m.math_sin(a1))
+
+    # Upper facet
+    nt = m3.v3_norm(m3.v3_cross(m3.v3_sub(p1, top), m3.v3_sub(p0, top)))
+    push_vert(verts, top.x to double, top.y to double, top.z to double, nt.x to double, nt.y to double, nt.z to double, 0.5, 1.0)
+    push_vert(verts, p1.x to double, p1.y to double, p1.z to double, nt.x to double, nt.y to double, nt.z to double, 1.0, 0.5)
+    push_vert(verts, p0.x to double, p0.y to double, p0.z to double, nt.x to double, nt.y to double, nt.z to double, 0.0, 0.5)
+    push_tri(indices, idx, idx + 1, idx + 2)
+    idx = idx + 3
+
+    # Lower facet
+    nb = m3.v3_norm(m3.v3_cross(m3.v3_sub(p0, bot), m3.v3_sub(p1, bot)))
+    push_vert(verts, bot.x to double, bot.y to double, bot.z to double, nb.x to double, nb.y to double, nb.z to double, 0.5, 0.0)
+    push_vert(verts, p0.x to double, p0.y to double, p0.z to double, nb.x to double, nb.y to double, nb.z to double, 0.0, 0.5)
+    push_vert(verts, p1.x to double, p1.y to double, p1.z to double, nb.x to double, nb.y to double, nb.z to double, 1.0, 0.5)
+    push_tri(indices, idx, idx + 1, idx + 2)
+    idx = idx + 3
+
+  return MeshData(verts: verts, indices: indices)
+
+# Ground Plane (with world-scale UVs for procedural reflections & architectural grid)
+public build_ground_plane(half_size: double) -> MeshData:
+  var verts: List<f32> = []
+  var indices: List<u32> = []
+  s = half_size
+  push_vert(verts, -s, 0.0, -s, 0.0, 1.0, 0.0, -s, -s)
+  push_vert(verts,  s, 0.0, -s, 0.0, 1.0, 0.0,  s, -s)
+  push_vert(verts,  s, 0.0,  s, 0.0, 1.0, 0.0,  s,  s)
+  push_vert(verts, -s, 0.0,  s, 0.0, 1.0, 0.0, -s,  s)
+  push_tri(indices, 0, 2, 1)
+  push_tri(indices, 0, 3, 2)
+  return MeshData(verts: verts, indices: indices)

@@ -1,0 +1,218 @@
+# quds_3d_windows — 100% Pure Quds Win32 + WGL OpenGL Context Provider
+# Zero C files, zero header files! Loads opengl32.dll dynamically at runtime via std/dynlib.
+
+use std/dynlib as dynlib
+
+value class WndClassExW3D:
+  cbSize: u32 = 80 to u32
+  style: u32 = 0 to u32
+  lpfnWndProc: CFn<stdcall (Ptr<void>, u32, u64, i64) -> i64> = null
+  cbClsExtra: i32 = 0 to i32
+  cbWndExtra: i32 = 0 to i32
+  hInstance: Ptr<void> = null
+  hIcon: Ptr<void> = null
+  hCursor: Ptr<void> = null
+  hbrBackground: Ptr<void> = null
+  lpszMenuName: Ptr<u16> = null
+  lpszClassName: Ptr<u16> = null
+  hIconSm: Ptr<void> = null
+
+value class WinMsg3D:
+  raw: [u8; 48] = [0 to u8; 48]
+
+value class WinRect3D:
+  left: i32 = 0 to i32
+  top: i32 = 0 to i32
+  right: i32 = 0 to i32
+  bottom: i32 = 0 to i32
+
+extern "C" callconv "stdcall":
+  GetModuleHandleW(name: Ptr<u16>) -> Ptr<void>
+  RegisterClassExW(wc: Ptr<WndClassExW3D>) -> u16
+  CreateWindowExW(ex: u32, cls: Ptr<u16>, title: Ptr<u16>, style: u32, x: c_int, y: c_int, w: c_int, h: c_int, parent: Ptr<void>, menu: Ptr<void>, inst: Ptr<void>, lp: Ptr<void>) -> Ptr<void>
+  DestroyWindow(hwnd: Ptr<void>) -> c_int
+  ShowWindow(hwnd: Ptr<void>, cmd: c_int) -> c_int
+  UpdateWindow(hwnd: Ptr<void>) -> c_int
+  AdjustWindowRect(rc: Ptr<WinRect3D>, style: u32, menu: c_int) -> c_int
+  LoadCursorW(inst: Ptr<void>, id: Ptr<u16>) -> Ptr<void>
+  GetDC(hwnd: Ptr<void>) -> Ptr<void>
+  ReleaseDC(hwnd: Ptr<void>, hdc: Ptr<void>) -> c_int
+  ChoosePixelFormat(hdc: Ptr<void>, pfd: Ptr<void>) -> c_int
+  SetPixelFormat(hdc: Ptr<void>, fmt: c_int, pfd: Ptr<void>) -> c_int
+  SwapBuffers(hdc: Ptr<void>) -> c_int
+  PeekMessageW(msg: Ptr<WinMsg3D>, hwnd: Ptr<void>, fmin: u32, fmax: u32, rem: u32) -> c_int
+  TranslateMessage(msg: Ptr<WinMsg3D>) -> c_int
+  DispatchMessageW(msg: Ptr<WinMsg3D>) -> i64
+  DefWindowProcW(hwnd: Ptr<void>, msg: u32, wp: u64, lp: i64) -> i64
+  PostQuitMessage(code: c_int) -> void
+  DwmSetWindowAttribute(hwnd: Ptr<void>, attr: u32, pv: Ptr<void>, cb: u32) -> i32
+
+# WGL dynamic function pointers (loaded from opengl32.dll via std/dynlib!)
+static var g_gl_lib: Ptr<void> = null
+static var g_wglCreateContext: CFn<stdcall (Ptr<void>) -> Ptr<void>> = null
+static var g_wglMakeCurrent: CFn<stdcall (Ptr<void>, Ptr<void>) -> c_int> = null
+static var g_wglDeleteContext: CFn<stdcall (Ptr<void>) -> c_int> = null
+static var g_wglGetProcAddress: CFn<stdcall (Ptr<u8>) -> Ptr<void>> = null
+
+static var g_hwnd: Ptr<void> = null
+static var g_hdc: Ptr<void> = null
+static var g_hglrc: Ptr<void> = null
+static var g_running: bool = false
+static var g_w: int = 1280
+static var g_h: int = 800
+static var g_last_key: int = 0
+
+@callconv("stdcall")
+wnd_proc_3d(hwnd: Ptr<void>, msg: u32, wp: u64, lp: i64) -> i64:
+  if msg == (0x0010 to u32) or msg == (0x0002 to u32):
+    g_running = false
+    unsafe:
+      PostQuitMessage(0 to c_int)
+    return 0 to i64
+  if msg == (0x0005 to u32):
+    nw = (lp & 0xFFFF) to int
+    nh = ((lp >> 16) & 0xFFFF) to int
+    if nw > 32 and nh > 32:
+      g_w = nw
+      g_h = nh
+    return 0 to i64
+  if msg == (0x0100 to u32):
+    g_last_key = wp to int
+    if wp == (27 to u64):
+      g_running = false
+    return 0 to i64
+  unsafe:
+    return DefWindowProcW(hwnd, msg, wp, lp)
+
+public ctx_init(title: String, width: int, height: int) -> bool:
+  res = dynlib.open("opengl32.dll")
+  if res.isError:
+    return false
+  lib = res.unwrap()
+  g_gl_lib = lib.handle
+
+  unsafe:
+    g_wglCreateContext = lib.sym("wglCreateContext") to CFn<stdcall (Ptr<void>) -> Ptr<void>>
+    g_wglMakeCurrent = lib.sym("wglMakeCurrent") to CFn<stdcall (Ptr<void>, Ptr<void>) -> c_int>
+    g_wglDeleteContext = lib.sym("wglDeleteContext") to CFn<stdcall (Ptr<void>) -> c_int>
+    g_wglGetProcAddress = lib.sym("wglGetProcAddress") to CFn<stdcall (Ptr<u8>) -> Ptr<void>>
+    if g_wglCreateContext == null or g_wglMakeCurrent == null:
+      return false
+
+    hinst = GetModuleHandleW(null)
+    wcls = "Quds3DGLWindow".toUtf16()
+    wtitle = title.toUtf16()
+
+    var wc = WndClassExW3D(
+      cbSize: 80 to u32,
+      style: 0x0023 to u32,
+      lpfnWndProc: fn_ptr(wnd_proc_3d),
+      hInstance: hinst,
+      hCursor: LoadCursorW(null, (32512 to usize) to Ptr<u16>),
+      lpszClassName: wcls.asPtr()
+    )
+    RegisterClassExW(addr_of(wc))
+
+    style = 0x00CF0000 to u32
+    var rc = WinRect3D(left: 0 to i32, top: 0 to i32, right: width to i32, bottom: height to i32)
+    AdjustWindowRect(addr_of(rc), style, 0 to c_int)
+    ww = (rc.right - rc.left) to c_int
+    wh = (rc.bottom - rc.top) to c_int
+
+    g_w = width
+    g_h = height
+    g_hwnd = CreateWindowExW(0 to u32, wcls.asPtr(), wtitle.asPtr(), style, 40 to c_int, 40 to c_int, ww, wh, null, null, hinst, null)
+    if g_hwnd == null:
+      return false
+
+    var dark: i32 = 1 to i32
+    DwmSetWindowAttribute(g_hwnd, 20 to u32, addr_of(dark) to Ptr<void>, 4 to u32)
+
+    g_hdc = GetDC(g_hwnd)
+    if g_hdc == null:
+      return false
+
+    # PIXELFORMATDESCRIPTOR (40 bytes: nSize=0, nVersion=2, dwFlags=4, iPixelType=8, cColorBits=9, cDepthBits=23, cStencilBits=24, iLayerType=26)
+    var pfd: [u8; 40] = [0 to u8; 40]
+    pp = pfd.asPtr()
+    (pp to Ptr<u16>).write(40 to u16)
+    ((pp.offset(2)) to Ptr<u16>).write(1 to u16)
+    ((pp.offset(4)) to Ptr<u32>).write(0x25 to u32)
+    pp.offset(8).write(0 to u8)
+    pp.offset(9).write(32 to u8)
+    pp.offset(23).write(24 to u8)
+    pp.offset(24).write(8 to u8)
+    pp.offset(26).write(0 to u8)
+
+    pf = ChoosePixelFormat(g_hdc, pp to Ptr<void>)
+    if pf == (0 to c_int):
+      return false
+    if SetPixelFormat(g_hdc, pf, pp to Ptr<void>) == (0 to c_int):
+      return false
+
+    g_hglrc = g_wglCreateContext(g_hdc)
+    if g_hglrc == null:
+      return false
+    if g_wglMakeCurrent(g_hdc, g_hglrc) == (0 to c_int):
+      return false
+
+    ShowWindow(g_hwnd, 5 to c_int)
+    UpdateWindow(g_hwnd)
+
+  g_running = true
+  return true
+
+public ctx_get_proc(name: String) -> Ptr<void>:
+  unsafe:
+    if g_wglGetProcAddress != null:
+      p = g_wglGetProcAddress(name.asCStr())
+      iv = p to int
+      if iv != 0 and iv != 1 and iv != 2 and iv != 3 and iv != -1:
+        return p
+  if g_gl_lib != null:
+    lib = dynlib.DynLib(handle: g_gl_lib)
+    return lib.sym(name)
+  return null
+
+public ctx_poll_events() -> bool:
+  if not g_running or g_hwnd == null:
+    return false
+  g_last_key = 0
+  unsafe:
+    var msg = WinMsg3D()
+    while PeekMessageW(addr_of(msg), null, 0 to u32, 0 to u32, 1 to u32) != (0 to c_int):
+      m_id = ((msg.raw.asPtr().offset(8)) to Ptr<u32>).read()
+      if m_id == (0x0012 to u32):
+        g_running = false
+      TranslateMessage(addr_of(msg))
+      DispatchMessageW(addr_of(msg))
+  return g_running
+
+public ctx_swap_buffers() -> void:
+  unsafe:
+    if g_hdc != null:
+      SwapBuffers(g_hdc)
+
+public ctx_width() -> int = g_w
+public ctx_height() -> int = g_h
+public ctx_last_key() -> int = g_last_key
+public ctx_backend_name() -> String = "Windows (Win32 + WGL via std/dynlib)"
+
+public ctx_shutdown() -> void:
+  g_running = false
+  unsafe:
+    if g_wglMakeCurrent != null:
+      g_wglMakeCurrent(null, null)
+    if g_hglrc != null and g_wglDeleteContext != null:
+      g_wglDeleteContext(g_hglrc)
+      g_hglrc = null
+    if g_hdc != null and g_hwnd != null:
+      ReleaseDC(g_hwnd, g_hdc)
+      g_hdc = null
+    if g_hwnd != null:
+      DestroyWindow(g_hwnd)
+      g_hwnd = null
+  if g_gl_lib != null:
+    lib = dynlib.DynLib(handle: g_gl_lib)
+    lib.close()
+    g_gl_lib = null
