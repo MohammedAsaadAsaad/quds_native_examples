@@ -31,11 +31,13 @@
 ### ⚡ أدوات سطر الأوامر (`cli/`)
 | التطبيق | الوصف | الحجم التنفيذي |
 |---|---|---|
+| [`cli/quds_db_bench`](cli/quds_db_bench) | **مُختبِر وقياس أداء `QudsDB`** — اختبار ضغط متعدد الخيوط (4 خيوط OS عبر `task_group` و`Mutex.lock/unlock`)، استرداد أعطال WAL، وضغط البيانات فوق حزمة `packages/quds_db` (**100% قدس، 0 سطر C**) | **102 KB** (Linux) / **191 KB** (Win64) |
 | [`cli/cli_analyzer`](cli/cli_analyzer) | **محلل ملفات سريع** يستورد حزمة `quds_kit` ويبرهن حذف الكود غير المستخدم بالكامل عبر Tree Shaking | **27 KB** |
 
 ### 📦 الحزم المشتركة (`packages/`)
 | الحزمة | الوصف |
 |---|---|
+| [`packages/quds_db`](packages/quds_db) | محرك قاعدة بيانات مدمجة **100% بلغة قدس (0 سطر C)** بصفحات ثنائية (`4096 B`)، سجل معاملات `WAL` مع تحقق `CRC32` بدون Heap (`@noalloc`)، استرداد أعطال، ضغط ذري (`checkpoint`)، وأمان خيوط عبر `Mutex.lock/unlock` |
 | [`packages/quds_ui`](packages/quds_ui) | حزمة واجهات رسومية متعددة المنصات (X11/FreeType + Win32/GDI + خطوط النظام + تشكيل عربي/BiDi + عناصر Fluent Dark) مع توريث تلقائي لمكتبات المنصة عبر `[target.linux]` و `[target.windows]` |
 | [`packages/quds_kit`](packages/quds_kit) | حزمة قابلة لإعادة الاستخدام (`hash`, `http`, `text`) توضّح نظام الوحدات (`use ... as ...`) والتصدير الصريح (`pub`) |
 

@@ -1,0 +1,154 @@
+# QudsDB Multi-Threaded Stress Test, Crash-Recovery Verifier & Throughput Benchmark
+# 100% pure Quds (0 lines of C) — exercises packages/quds_db, Mutex.lock/unlock,
+# task_group OS threads, Channel, std/fs binary random-access I/O, and std/time.
+
+use quds_db as qdb
+use std/fs as fs
+use std/env as env
+use std/time as time
+
+worker_stress(db: qdb.Database, ch: Channel, tid: int, count: int) -> int:
+  var ok = 0
+  var i = 0
+  while i < count:
+    k = "t{tid}:item:{i}"
+    v = "قيمة_متزامنة_{tid}_{i}_payload_data"
+    res = db.put(k, v)
+    if res.isOk:
+      if let got = db.get(k):
+        if got == v:
+          ok = ok + 1
+    i += 1
+  ch.send(ok)
+  return ok
+
+main():
+  var db_path = "quds_bench_store.qdb"
+  if env.arg_count() > 1:
+    db_path = env.arg(1)
+  wal_path = db_path + ".wal"
+  fs.delete_file(db_path)
+  fs.delete_file(wal_path)
+
+  print "=== QudsDB Pure-Quds Storage Engine Verification & Benchmark ==="
+  print "Platform: {env.os_name()}/{env.arch_name()}"
+
+  # 1. Open, UTF-8 Arabic CRUD, Update, Delete
+  var ok_all = true
+  try:
+    db = qdb.open(db_path)?
+    db.set_sync(false)
+    db.put("user:1", "محمد أسعد — القدس")?
+    db.put("user:2", "أداء أصيل بدون C")?
+    db.put("temp:drop", "سيتم حذفه قبل الضغط")?
+    db.put("user:1", "محمد أسعد — النسخة المحدّثة")?
+    db.delete("temp:drop")?
+
+    # 2. Compaction / Checkpoint -> writes 4096B header + compacted records, truncates WAL
+    live_n = db.checkpoint()?
+    print "[1/5] Checkpoint compacted live keys: {live_n}"
+    if live_n != 2:
+      ok_all = false
+
+    # 3. Evict cache -> force real random-access binary read_at(offset) + CRC32 verify from .qdb
+    db.evict_checkpointed_key("user:1")
+    db.evict_checkpointed_key("user:2")
+    v1 = db.get("user:1") ?? ""
+    v2 = db.get("user:2") ?? ""
+    st_disk = db.stats()
+    print "[2/5] Random-access disk reads (CRC32 verified): {st_disk.disk_reads} | user:1 = {v1}"
+    if v1 != "محمد أسعد — النسخة المحدّثة" or v2 != "أداء أصيل بدون C" or st_disk.disk_reads < 2:
+      ok_all = false
+
+    # 4. Write new WAL entries, close, append simulated torn crash bytes to WAL, reopen & recover
+    db.put("crash:1", "تم الحفظ في سجل WAL قبل الانقطاع")?
+    db.put("crash:2", "سجل سليم رقم 2")?
+    db.close()
+
+    # Inject 11 torn/corrupted bytes at the end of the WAL to simulate power loss mid-write
+    wf = fs.open(wal_path, fs.OPEN_APPEND)?
+    var junk: List<u8> = [0x5A to u8, 0xA5 to u8, 0x01 to u8, 0xFF to u8, 0x12 to u8, 0x34 to u8, 0x56 to u8, 0x78 to u8, 0x9A to u8, 0xBC to u8, 0xDE to u8]
+    wf.write_bytes(junk.asSlice())
+    wf.flush()
+    wf.close()
+
+    db2 = qdb.open(db_path)?
+    st_rec = db2.stats()
+    c1 = db2.get("crash:1") ?? ""
+    c2 = db2.get("crash:2") ?? ""
+    print "[3/5] Crash recovery: wal_replayed={st_rec.wal_replayed}, corrupt_tail_skipped={st_rec.corrupt_tail_skipped} | crash:1 = {c1}"
+    if st_rec.wal_replayed != 2 or st_rec.corrupt_tail_skipped < 1 or c1 != "تم الحفظ في سجل WAL قبل الانقطاع" or c2 != "سجل سليم رقم 2":
+      ok_all = false
+
+    # 5. Multi-threaded OS concurrency stress test (4 threads x 300 ops = 1,200 concurrent ops)
+    t_mt0 = time.monotonic_ms()
+    ch = Channel(8)
+    per_thread = 300
+    task_group g:
+      g.spawn(capture(db2, ch, per_thread) () -> int => worker_stress(db2, ch, 1, per_thread))
+      g.spawn(capture(db2, ch, per_thread) () -> int => worker_stress(db2, ch, 2, per_thread))
+      g.spawn(capture(db2, ch, per_thread) () -> int => worker_stress(db2, ch, 3, per_thread))
+      g.spawn(capture(db2, ch, per_thread) () -> int => worker_stress(db2, ch, 4, per_thread))
+    var verified_mt = 0
+    var wi = 0
+    while wi < 4:
+      if let n_ok = ch.recv():
+        verified_mt = verified_mt + n_ok
+      wi += 1
+    ch.close()
+    t_mt_ms = time.monotonic_ms() - t_mt0
+    print "[4/5] Multi-threaded stress (4 OS threads): {verified_mt}/{per_thread * 4} verified in {t_mt_ms} ms"
+    if verified_mt != per_thread * 4:
+      ok_all = false
+
+    # 6. Batched throughput benchmark + final compaction + cold random disk reads
+    t_b0 = time.monotonic_ms()
+    var bkeys: List<String> = []
+    var bvals: List<String> = []
+    bkeys.reserve(2000)
+    bvals.reserve(2000)
+    var bi = 0
+    while bi < 2000:
+      bkeys.add("bench:key:{bi}")
+      bvals.add("quds_db_benchmark_record_value_{bi}_abcdef0123456789")
+      bi += 1
+    db2.put_batch(bkeys, bvals)?
+    t_batch_ms = time.monotonic_ms() - t_b0
+
+    t_c0 = time.monotonic_ms()
+    final_live = db2.checkpoint()?
+    t_comp_ms = time.monotonic_ms() - t_c0
+
+    # Evict 500 keys and time random-access disk reads + CRC32 checks
+    bi = 0
+    while bi < 500:
+      db2.evict_checkpointed_key("bench:key:{bi}")
+      bi += 1
+    t_r0 = time.monotonic_ms()
+    var disk_ok = 0
+    bi = 0
+    while bi < 500:
+      if let rv = db2.get("bench:key:{bi}"):
+        if rv.startsWith("quds_db_benchmark_record_value_"):
+          disk_ok = disk_ok + 1
+      bi += 1
+    t_read_ms = time.monotonic_ms() - t_r0
+
+    st_final = db2.stats()
+    print "[5/5] Benchmark: 2000 batch puts={t_batch_ms} ms | compact({final_live} keys)={t_comp_ms} ms | 500 cold CRC32 disk reads={t_read_ms} ms ({disk_ok}/500)"
+    print "Final DB stats: live_keys={st_final.live_keys}, data_bytes={st_final.data_bytes}, wal_bytes={st_final.wal_bytes}, disk_reads={st_final.disk_reads}, compactions={st_final.compactions}"
+    if disk_ok != 500 or final_live != 3204:
+      ok_all = false
+
+    db2.close()
+  catch e:
+    print "ERROR: {e}"
+    ok_all = false
+
+  fs.delete_file(db_path)
+  fs.delete_file(wal_path)
+
+  if ok_all:
+    print "RESULT: ALL CHECKS PASSED"
+  else:
+    print "RESULT: FAILED"

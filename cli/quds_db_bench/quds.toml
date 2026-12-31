@@ -1,0 +1,8 @@
+[package]
+name = "quds_db_bench"
+version = "0.1.0"
+edition = "2026"
+entry = "src/main.quds"
+
+[dependencies]
+quds_db = { path = "../../packages/quds_db" }

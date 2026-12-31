@@ -1,0 +1,6 @@
+[package]
+name = "quds_db"
+version = "0.1.0"
+edition = "2026"
+type = "lib"
+entry = "src/lib.quds"

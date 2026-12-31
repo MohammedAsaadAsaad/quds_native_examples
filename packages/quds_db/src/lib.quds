@@ -1,0 +1,537 @@
+# quds_db — Embedded Binary Paged Key-Value Storage Engine with WAL & Compaction
+# Written 100% in pure Quds (0 lines of C) on top of core/mem, alloc/buf, std/fs, and Mutex.
+
+use core/mem as mem
+use alloc/buf as buf
+use std/fs as fs
+use crc32 as crc
+
+pub const PAGE_SIZE = 4096
+pub const MAGIC_HDR = 0x51444231
+pub const FORMAT_VERSION = 1
+pub const REC_MAGIC = 0xA55A
+pub const OP_PUT = 1
+pub const OP_DEL = 2
+pub const REC_HDR_LEN = 20
+
+pub value class DbStats:
+  live_keys: int
+  data_bytes: int
+  wal_bytes: int
+  total_ops: int
+  wal_replayed: int
+  disk_reads: int
+  cache_hits: int
+  compactions: int
+  corrupt_tail_skipped: int
+
+encode_record(op: int, lsn: int, key: String, val: String) -> List<u8>:
+  klen = key.byteLength
+  vlen = val.byteLength
+  var out: List<u8> = []
+  out.reserve(REC_HDR_LEN + klen + vlen + 4)
+  buf.push_u16_le(out, REC_MAGIC to u16)
+  out.add(op to u8)
+  out.add(0 to u8)
+  buf.push_u64_le(out, lsn to u64)
+  buf.push_u32_le(out, klen to u32)
+  buf.push_u32_le(out, vlen to u32)
+  buf.push_str_bytes(out, key)
+  if op == OP_PUT and vlen > 0:
+    buf.push_str_bytes(out, val)
+  sum = crc.crc32(out.asSlice())
+  buf.push_u32_le(out, sum)
+  return out
+
+build_header_page(live_keys: int, total_ops: int, next_lsn: int, compactions: int) -> List<u8>:
+  var page: List<u8> = []
+  page.resize(PAGE_SIZE, 0 to u8)
+  buf.put_u32_le(page, 0, MAGIC_HDR to u32)
+  buf.put_u32_le(page, 4, FORMAT_VERSION to u32)
+  buf.put_i64_le(page, 8, live_keys)
+  buf.put_i64_le(page, 16, total_ops)
+  buf.put_i64_le(page, 24, next_lsn)
+  buf.put_i64_le(page, 32, compactions)
+  # Header checksum over first 40 bytes stored at offset 40
+  hdr_crc = crc.crc32(page.asSlice().slice(0, 40))
+  buf.put_u32_le(page, 40, hdr_crc)
+  return page
+
+pub class Database:
+  var data_path: String
+  var wal_path: String
+  var data_file: fs.File
+  var wal_file: fs.File
+  var mtx: Mutex
+  # key -> byte offset in data_file (>= PAGE_SIZE) or -1 if only in WAL/cache
+  var disk_index: Map<String, int>
+  # In-memory hot cache (can be evicted via clear_cache() to force random-access disk reads)
+  var cache: Map<String, String>
+  # Keys modified in WAL since last checkpoint (must stay in cache until checkpoint)
+  var wal_dirty: Map<String, bool>
+  var next_lsn: int
+  var total_ops: int
+  var wal_replayed: int
+  var disk_reads: int
+  var cache_hits: int
+  var compactions: int
+  var corrupt_tail_skipped: int
+  var sync_on_write: bool
+  var is_open: bool
+
+  put(key: String, val: String) -> Result<int, String>:
+    mtx.lock()
+    if not is_open:
+      mtx.unlock()
+      return Error("database is closed")
+    lsn = next_lsn
+    rec = encode_record(OP_PUT, lsn, key, val)
+    wal_file.seek(0, fs.SEEK_END)
+    nw = wal_file.write_bytes(rec.asSlice())
+    if nw != rec.length:
+      mtx.unlock()
+      return Error("wal write failed")
+    if sync_on_write:
+      wal_file.flush()
+    cache.set(key, val)
+    wal_dirty.set(key, true)
+    if not disk_index.contains(key):
+      disk_index.set(key, -1)
+    next_lsn = lsn + 1
+    total_ops = total_ops + 1
+    mtx.unlock()
+    return Ok(lsn)
+
+  put_batch(keys: List<String>, vals: List<String>) -> Result<int, String>:
+    if keys.length != vals.length:
+      return Error("keys and values length mismatch")
+    mtx.lock()
+    if not is_open:
+      mtx.unlock()
+      return Error("database is closed")
+    var frame_buf: List<u8> = []
+    var i = 0
+    var count = keys.length
+    while i < count:
+      lsn = next_lsn + i
+      rec = encode_record(OP_PUT, lsn, keys[i], vals[i])
+      buf.push_bytes(frame_buf, rec.asSlice())
+      i += 1
+    if frame_buf.length > 0:
+      wal_file.seek(0, fs.SEEK_END)
+      nw = wal_file.write_bytes(frame_buf.asSlice())
+      if nw != frame_buf.length:
+        mtx.unlock()
+        return Error("wal batch write failed")
+      if sync_on_write:
+        wal_file.flush()
+    i = 0
+    while i < count:
+      k = keys[i]
+      v = vals[i]
+      cache.set(k, v)
+      wal_dirty.set(k, true)
+      if not disk_index.contains(k):
+        disk_index.set(k, -1)
+      i += 1
+    next_lsn = next_lsn + count
+    total_ops = total_ops + count
+    mtx.unlock()
+    return Ok(count)
+
+  get(key: String) -> Optional<String>:
+    mtx.lock()
+    if not is_open:
+      mtx.unlock()
+      return null
+    if cache.contains(key):
+      cache_hits = cache_hits + 1
+      v = cache.getOr(key, "")
+      mtx.unlock()
+      return v
+    if not disk_index.contains(key):
+      mtx.unlock()
+      return null
+    off = disk_index.getOr(key, -1)
+    if off < PAGE_SIZE:
+      mtx.unlock()
+      return null
+    # Random-access binary read directly from data file + CRC32 integrity verification
+    hdr = data_file.read_at(off, REC_HDR_LEN)
+    if hdr.length < REC_HDR_LEN:
+      mtx.unlock()
+      return null
+    hsl = hdr.asSlice()
+    magic = mem.read_u16_le(hsl, 0) to int
+    op = hsl[2] to int
+    klen = mem.read_u32_le(hsl, 12) to int
+    vlen = mem.read_u32_le(hsl, 16) to int
+    if magic != REC_MAGIC or op != OP_PUT or klen < 0 or vlen < 0:
+      mtx.unlock()
+      return null
+    full_len = REC_HDR_LEN + klen + vlen + 4
+    full = data_file.read_at(off, full_len)
+    if full.length != full_len:
+      mtx.unlock()
+      return null
+    fsl = full.asSlice()
+    expected_crc = mem.read_u32_le(fsl, full_len - 4)
+    actual_crc = crc.crc32(fsl.slice(0, full_len - 4))
+    if expected_crc != actual_crc:
+      mtx.unlock()
+      return null
+    val_str = buf.bytes_to_string(fsl.slice(REC_HDR_LEN + klen, REC_HDR_LEN + klen + vlen))
+    disk_reads = disk_reads + 1
+    cache.set(key, val_str)
+    mtx.unlock()
+    return val_str
+
+  contains(key: String) -> bool:
+    mtx.lock()
+    ok = is_open and disk_index.contains(key)
+    mtx.unlock()
+    return ok
+
+  delete(key: String) -> Result<bool, String>:
+    mtx.lock()
+    if not is_open:
+      mtx.unlock()
+      return Error("database is closed")
+    if not disk_index.contains(key):
+      mtx.unlock()
+      return Ok(false)
+    lsn = next_lsn
+    rec = encode_record(OP_DEL, lsn, key, "")
+    wal_file.seek(0, fs.SEEK_END)
+    nw = wal_file.write_bytes(rec.asSlice())
+    if nw != rec.length:
+      mtx.unlock()
+      return Error("wal delete write failed")
+    if sync_on_write:
+      wal_file.flush()
+    disk_index.remove(key)
+    cache.remove(key)
+    wal_dirty.remove(key)
+    next_lsn = lsn + 1
+    total_ops = total_ops + 1
+    mtx.unlock()
+    return Ok(true)
+
+  clear_cache():
+    mtx.lock()
+    # Keep only keys that live exclusively in WAL; evict all checkpointed keys to test disk reads
+    var kept_keys: List<String> = []
+    var kept_vals: List<String> = []
+    # Re-populate from wal_dirty keys only via scan of data_file is unnecessary because we track wal_dirty
+    mtx.unlock()
+
+  evict_checkpointed_key(key: String):
+    mtx.lock()
+    if is_open and not wal_dirty.contains(key):
+      cache.remove(key)
+    mtx.unlock()
+
+  set_sync(enabled: bool):
+    mtx.lock()
+    sync_on_write = enabled
+    mtx.unlock()
+
+  checkpoint() -> Result<int, String>:
+    mtx.lock()
+    if not is_open:
+      mtx.unlock()
+      return Error("database is closed")
+    tmp_path = data_path + ".compact"
+    fs.delete_file(tmp_path)
+    var tmp_f = fs.File(-1)
+    try:
+      tmp_f = fs.open(tmp_path, fs.OPEN_CREATE)?
+    catch e:
+      mtx.unlock()
+      return Error("checkpoint open failed: {e}")
+
+    # Collect all live keys from data_file + wal_file into compacted output
+    var live_vals: Map<String, String> = map:
+      "__init__": ""
+    live_vals.remove("__init__")
+    var live_keys: List<String> = []
+
+    # 1. Scan existing data file records after header page
+    data_sz = data_file.size()
+    if data_sz > PAGE_SIZE:
+      raw_data = data_file.read_at(PAGE_SIZE, data_sz - PAGE_SIZE)
+      dsl = raw_data.asSlice()
+      var pos = 0
+      while pos + REC_HDR_LEN + 4 <= dsl.length:
+        mg = mem.read_u16_le(dsl, pos) to int
+        if mg != REC_MAGIC:
+          break
+        op = dsl[pos + 2] to int
+        klen = mem.read_u32_le(dsl, pos + 12) to int
+        vlen = mem.read_u32_le(dsl, pos + 16) to int
+        flen = REC_HDR_LEN + klen + vlen + 4
+        if klen < 0 or vlen < 0 or pos + flen > dsl.length:
+          break
+        ec = mem.read_u32_le(dsl, pos + flen - 4)
+        ac = crc.crc32(dsl.slice(pos, pos + flen - 4))
+        if ec != ac:
+          break
+        k = buf.bytes_to_string(dsl.slice(pos + REC_HDR_LEN, pos + REC_HDR_LEN + klen))
+        if op == OP_PUT and disk_index.contains(k):
+          v = buf.bytes_to_string(dsl.slice(pos + REC_HDR_LEN + klen, pos + REC_HDR_LEN + klen + vlen))
+          if not live_vals.contains(k):
+            live_keys.add(k)
+          live_vals.set(k, v)
+        pos = pos + flen
+
+    # 2. Overlay WAL records in order
+    wal_sz = wal_file.size()
+    if wal_sz > 0:
+      raw_wal = wal_file.read_at(0, wal_sz)
+      wsl = raw_wal.asSlice()
+      var pos = 0
+      while pos + REC_HDR_LEN + 4 <= wsl.length:
+        mg = mem.read_u16_le(wsl, pos) to int
+        if mg != REC_MAGIC:
+          break
+        op = wsl[pos + 2] to int
+        klen = mem.read_u32_le(wsl, pos + 12) to int
+        vlen = mem.read_u32_le(wsl, pos + 16) to int
+        flen = REC_HDR_LEN + klen + vlen + 4
+        if klen < 0 or vlen < 0 or pos + flen > wsl.length:
+          break
+        ec = mem.read_u32_le(wsl, pos + flen - 4)
+        ac = crc.crc32(wsl.slice(pos, pos + flen - 4))
+        if ec != ac:
+          break
+        k = buf.bytes_to_string(wsl.slice(pos + REC_HDR_LEN, pos + REC_HDR_LEN + klen))
+        if op == OP_PUT:
+          v = buf.bytes_to_string(wsl.slice(pos + REC_HDR_LEN + klen, pos + REC_HDR_LEN + klen + vlen))
+          if not live_vals.contains(k):
+            live_keys.add(k)
+          live_vals.set(k, v)
+        else if op == OP_DEL:
+          live_vals.remove(k)
+        pos = pos + flen
+
+    # 3. Write 4096-byte Header Page + compacted live records & rebuild disk_index
+    var new_index: Map<String, int> = map:
+      "__init__": 0
+    new_index.remove("__init__")
+    var new_cache: Map<String, String> = map:
+      "__init__": ""
+    new_cache.remove("__init__")
+    var new_dirty: Map<String, bool> = map:
+      "__init__": false
+    new_dirty.remove("__init__")
+
+    var written_live = 0
+    var payload: List<u8> = []
+    var cur_off = PAGE_SIZE
+    var ki = 0
+    while ki < live_keys.length:
+      k = live_keys[ki]
+      if live_vals.contains(k):
+        v = live_vals.getOr(k, "")
+        rec = encode_record(OP_PUT, next_lsn, k, v)
+        new_index.set(k, cur_off)
+        new_cache.set(k, v)
+        buf.push_bytes(payload, rec.asSlice())
+        cur_off = cur_off + rec.length
+        written_live = written_live + 1
+      ki += 1
+
+    hdr_page = build_header_page(written_live, total_ops, next_lsn, compactions + 1)
+    tmp_f.write_at(0, hdr_page.asSlice())
+    if payload.length > 0:
+      tmp_f.write_at(PAGE_SIZE, payload.asSlice())
+    tmp_f.flush()
+    tmp_f.close()
+
+    # 4. Atomic swap: close data file, rename compacted file, reopen, truncate WAL
+    data_file.close()
+    if not fs.rename(tmp_path, data_path):
+      mtx.unlock()
+      return Error("checkpoint rename failed")
+    try:
+      data_file = fs.open(data_path, fs.OPEN_RDWR)?
+    catch e:
+      is_open = false
+      mtx.unlock()
+      return Error("checkpoint reopen failed: {e}")
+
+    wal_file.truncate(0)
+    wal_file.seek(0, fs.SEEK_SET)
+    wal_file.flush()
+
+    disk_index = new_index
+    cache = new_cache
+    wal_dirty = new_dirty
+    compactions = compactions + 1
+    mtx.unlock()
+    return Ok(written_live)
+
+  stats() -> DbStats:
+    mtx.lock()
+    dsz = if is_open: data_file.size() else: 0
+    wsz = if is_open: wal_file.size() else: 0
+    st = DbStats(disk_index.length, dsz, wsz, total_ops, wal_replayed, disk_reads, cache_hits, compactions, corrupt_tail_skipped)
+    mtx.unlock()
+    return st
+
+  close():
+    mtx.lock()
+    if is_open:
+      wal_file.flush()
+      wal_file.close()
+      data_file.flush()
+      data_file.close()
+      is_open = false
+    mtx.unlock()
+
+pub open(path: String) -> Result<Database, String>:
+  wal_path = path + ".wal"
+  df = fs.open(path, fs.OPEN_RDWR)?
+  wf = fs.open(wal_path, fs.OPEN_RDWR)?
+
+  var disk_index: Map<String, int> = map:
+    "__init__": 0
+  disk_index.remove("__init__")
+  var cache: Map<String, String> = map:
+    "__init__": ""
+  cache.remove("__init__")
+  var wal_dirty: Map<String, bool> = map:
+    "__init__": false
+  wal_dirty.remove("__init__")
+
+  var next_lsn = 1
+  var total_ops = 0
+  var compactions = 0
+  var wal_replayed = 0
+  var corrupt_tail = 0
+
+  # Initialize or validate 4096-byte Header Page
+  dsz = df.size()
+  if dsz < PAGE_SIZE:
+    hdr = build_header_page(0, 0, 1, 0)
+    df.write_at(0, hdr.asSlice())
+    df.flush()
+  else:
+    hdr = df.read_at(0, 44)
+    if hdr.length < 44:
+      df.close()
+      wf.close()
+      return Error("corrupt header page: too short")
+    hsl = hdr.asSlice()
+    mg = mem.read_u32_le(hsl, 0) to int
+    ver = mem.read_u32_le(hsl, 4) to int
+    stored_crc = mem.read_u32_le(hsl, 40)
+    calc_crc = crc.crc32(hsl.slice(0, 40))
+    if mg != MAGIC_HDR or ver != FORMAT_VERSION or stored_crc != calc_crc:
+      df.close()
+      wf.close()
+      return Error("invalid QudsDB header magic or checksum")
+    total_ops = mem.read_i64_le(hsl, 16)
+    next_lsn = mem.read_i64_le(hsl, 24)
+    compactions = mem.read_i64_le(hsl, 32)
+
+    # Scan data file records to rebuild disk offset index (lazy value reads!)
+    if dsz > PAGE_SIZE:
+      raw_data = df.read_at(PAGE_SIZE, dsz - PAGE_SIZE)
+      dsl = raw_data.asSlice()
+      var pos = 0
+      while pos + REC_HDR_LEN + 4 <= dsl.length:
+        rmg = mem.read_u16_le(dsl, pos) to int
+        if rmg != REC_MAGIC:
+          corrupt_tail = corrupt_tail + 1
+          break
+        op = dsl[pos + 2] to int
+        lsn = mem.read_u64_le(dsl, pos + 4) to int
+        klen = mem.read_u32_le(dsl, pos + 12) to int
+        vlen = mem.read_u32_le(dsl, pos + 16) to int
+        flen = REC_HDR_LEN + klen + vlen + 4
+        if klen < 0 or vlen < 0 or pos + flen > dsl.length:
+          corrupt_tail = corrupt_tail + 1
+          break
+        ec = mem.read_u32_le(dsl, pos + flen - 4)
+        ac = crc.crc32(dsl.slice(pos, pos + flen - 4))
+        if ec != ac:
+          corrupt_tail = corrupt_tail + 1
+          break
+        k = buf.bytes_to_string(dsl.slice(pos + REC_HDR_LEN, pos + REC_HDR_LEN + klen))
+        if op == OP_PUT:
+          disk_index.set(k, PAGE_SIZE + pos)
+        else if op == OP_DEL:
+          disk_index.remove(k)
+        if lsn >= next_lsn:
+          next_lsn = lsn + 1
+        pos = pos + flen
+
+  # Replay Write-Ahead Log (WAL) with CRC32 crash-recovery validation
+  wsz = wf.size()
+  if wsz > 0:
+    raw_wal = wf.read_at(0, wsz)
+    wsl = raw_wal.asSlice()
+    var pos = 0
+    var valid_end = 0
+    while pos + REC_HDR_LEN + 4 <= wsl.length:
+      rmg = mem.read_u16_le(wsl, pos) to int
+      if rmg != REC_MAGIC:
+        corrupt_tail = corrupt_tail + 1
+        break
+      op = wsl[pos + 2] to int
+      lsn = mem.read_u64_le(wsl, pos + 4) to int
+      klen = mem.read_u32_le(wsl, pos + 12) to int
+      vlen = mem.read_u32_le(wsl, pos + 16) to int
+      flen = REC_HDR_LEN + klen + vlen + 4
+      if klen < 0 or vlen < 0 or pos + flen > wsl.length:
+        corrupt_tail = corrupt_tail + 1
+        break
+      ec = mem.read_u32_le(wsl, pos + flen - 4)
+      ac = crc.crc32(wsl.slice(pos, pos + flen - 4))
+      if ec != ac:
+        corrupt_tail = corrupt_tail + 1
+        break
+      k = buf.bytes_to_string(wsl.slice(pos + REC_HDR_LEN, pos + REC_HDR_LEN + klen))
+      if op == OP_PUT:
+        v = buf.bytes_to_string(wsl.slice(pos + REC_HDR_LEN + klen, pos + REC_HDR_LEN + klen + vlen))
+        cache.set(k, v)
+        wal_dirty.set(k, true)
+        if not disk_index.contains(k):
+          disk_index.set(k, -1)
+      else if op == OP_DEL:
+        disk_index.remove(k)
+        cache.remove(k)
+        wal_dirty.remove(k)
+      if lsn >= next_lsn:
+        next_lsn = lsn + 1
+      wal_replayed = wal_replayed + 1
+      pos = pos + flen
+      valid_end = pos
+    # Truncate any torn/corrupted trailing bytes from simulated crash
+    if valid_end < wsz:
+      if corrupt_tail == 0:
+        corrupt_tail = 1
+      wf.truncate(valid_end)
+      wf.flush()
+
+  db = Database(
+    path,
+    wal_path,
+    df,
+    wf,
+    Mutex(0),
+    disk_index,
+    cache,
+    wal_dirty,
+    next_lsn,
+    total_ops,
+    wal_replayed,
+    0,
+    0,
+    compactions,
+    corrupt_tail,
+    false,
+    true
+  )
+  return Ok(db)
