@@ -1,0 +1,7 @@
+[package]
+name = "quds_android"
+version = "0.1.0"
+lib = "src/lib.quds"
+
+[target.android]
+links = ["android", "EGL", "GLESv3", "log", "m"]

@@ -1,0 +1,425 @@
+# Quds Android 3D — 100% Pure Quds Native Android App (Zero C files, Zero DEX bytecode!)
+# Renders an interactive OpenGL ES 3.0 PBR Golden Dome of Al-Quds monument
+# with 360° touch-orbit camera and tap-to-cycle lighting moods (Sunset / Night / Noon).
+
+use quds_android as android
+use quds_android/gles3 as gl
+use std/math as m
+use math3d as m3
+
+const PI: double = 3.141592653589793
+
+# Embedded GLSL ES 3.00 shaders (compiled directly into libqudsapp.so)
+const PBR_VERT_SRC: String = embed_text("../shaders/pbr_es3.vert")
+const PBR_FRAG_SRC: String = embed_text("../shaders/pbr_es3.frag")
+const SKY_VERT_SRC: String = embed_text("../shaders/sky_es3.vert")
+const SKY_FRAG_SRC: String = embed_text("../shaders/sky_es3.frag")
+
+# GPU resources & interactive scene state (static, zero-GC overhead)
+static var g_pbr_prog: u32 = 0 to u32
+static var g_sky_prog: u32 = 0 to u32
+
+static var g_mesh_sky_vao: u32 = 0 to u32
+static var g_mesh_sky_vbo: u32 = 0 to u32
+static var g_mesh_sky_ebo: u32 = 0 to u32
+static var g_mesh_sky_cnt: i32 = 0 to i32
+
+static var g_mesh_floor_vao: u32 = 0 to u32
+static var g_mesh_floor_vbo: u32 = 0 to u32
+static var g_mesh_floor_ebo: u32 = 0 to u32
+static var g_mesh_floor_cnt: i32 = 0 to i32
+
+static var g_mesh_oct_vao: u32 = 0 to u32
+static var g_mesh_oct_vbo: u32 = 0 to u32
+static var g_mesh_oct_ebo: u32 = 0 to u32
+static var g_mesh_oct_cnt: i32 = 0 to i32
+
+static var g_mesh_drum_vao: u32 = 0 to u32
+static var g_mesh_drum_vbo: u32 = 0 to u32
+static var g_mesh_drum_ebo: u32 = 0 to u32
+static var g_mesh_drum_cnt: i32 = 0 to i32
+
+static var g_mesh_dome_vao: u32 = 0 to u32
+static var g_mesh_dome_vbo: u32 = 0 to u32
+static var g_mesh_dome_ebo: u32 = 0 to u32
+static var g_mesh_dome_cnt: i32 = 0 to i32
+
+static var g_mesh_orb_vao: u32 = 0 to u32
+static var g_mesh_orb_vbo: u32 = 0 to u32
+static var g_mesh_orb_ebo: u32 = 0 to u32
+static var g_mesh_orb_cnt: i32 = 0 to i32
+
+# Cached uniform locations
+static var g_u_model: i32 = -1 to i32
+static var g_u_view: i32 = -1 to i32
+static var g_u_proj: i32 = -1 to i32
+static var g_u_cam: i32 = -1 to i32
+static var g_u_albedo: i32 = -1 to i32
+static var g_u_metallic: i32 = -1 to i32
+static var g_u_roughness: i32 = -1 to i32
+static var g_u_time: i32 = -1 to i32
+static var g_u_mat_mode: i32 = -1 to i32
+static var g_u_mood: i32 = -1 to i32
+static var g_u_lpos0: i32 = -1 to i32
+static var g_u_lcol0: i32 = -1 to i32
+static var g_u_lpos1: i32 = -1 to i32
+static var g_u_lcol1: i32 = -1 to i32
+static var g_u_sky_mood: i32 = -1 to i32
+static var g_u_sky_time: i32 = -1 to i32
+
+# Camera & interaction state
+static var g_cam_yaw: double = 0.45
+static var g_cam_pitch: double = 0.28
+static var g_last_taps: int = 0
+static var g_mood: int = 0
+static var g_drag_accum: double = 0.0
+static var g_was_down: bool = false
+
+# Scratch static mesh build buffers (reused for each procedural mesh at init)
+static var g_vbuf: [f32; 16384] = [0.0 to f32; 16384]
+static var g_ibuf: [u32; 16384] = [0 to u32; 16384]
+static var g_vlen: int = 0
+static var g_ilen: int = 0
+
+mesh_reset() -> void:
+  g_vlen = 0
+  g_ilen = 0
+
+mesh_push_vert(px: double, py: double, pz: double, nx: double, ny: double, nz: double, u: double, v: double) -> int:
+  idx = g_vlen / 8
+  g_vbuf[g_vlen + 0] = px to f32
+  g_vbuf[g_vlen + 1] = py to f32
+  g_vbuf[g_vlen + 2] = pz to f32
+  g_vbuf[g_vlen + 3] = nx to f32
+  g_vbuf[g_vlen + 4] = ny to f32
+  g_vbuf[g_vlen + 5] = nz to f32
+  g_vbuf[g_vlen + 6] = u to f32
+  g_vbuf[g_vlen + 7] = v to f32
+  g_vlen = g_vlen + 8
+  return idx
+
+mesh_push_tri(a: int, b: int, c: int) -> void:
+  g_ibuf[g_ilen + 0] = a to u32
+  g_ibuf[g_ilen + 1] = b to u32
+  g_ibuf[g_ilen + 2] = c to u32
+  g_ilen = g_ilen + 3
+
+build_sky_quad() -> gl.GpuMesh:
+  mesh_reset()
+  v0 = mesh_push_vert(-1.0, -1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0)
+  v1 = mesh_push_vert(1.0, -1.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0)
+  v2 = mesh_push_vert(1.0, 1.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0)
+  v3 = mesh_push_vert(-1.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 1.0)
+  mesh_push_tri(v0, v1, v2)
+  mesh_push_tri(v0, v2, v3)
+  unsafe:
+    return gl.upload_mesh(g_vbuf.asPtr(), g_vlen, g_ibuf.asPtr(), g_ilen)
+
+build_floor_quad(half_size: double) -> gl.GpuMesh:
+  mesh_reset()
+  v0 = mesh_push_vert(-half_size, 0.0, -half_size, 0.0, 1.0, 0.0, 0.0, 0.0)
+  v1 = mesh_push_vert(-half_size, 0.0, half_size, 0.0, 1.0, 0.0, 0.0, 1.0)
+  v2 = mesh_push_vert(half_size, 0.0, half_size, 0.0, 1.0, 0.0, 1.0, 1.0)
+  v3 = mesh_push_vert(half_size, 0.0, -half_size, 0.0, 1.0, 0.0, 1.0, 0.0)
+  mesh_push_tri(v0, v1, v2)
+  mesh_push_tri(v0, v2, v3)
+  unsafe:
+    return gl.upload_mesh(g_vbuf.asPtr(), g_vlen, g_ibuf.asPtr(), g_ilen)
+
+# Builds a closed N-sided prism/cylinder (sides=8 for octagonal sanctuary, sides=36 for smooth drum)
+build_prism(sides: int, radius: double, height: double) -> gl.GpuMesh:
+  mesh_reset()
+  # Side faces with crisp per-face normals for architectural facets (or smooth for high sides)
+  for i in 0..<sides:
+    a0 = (i to double) * 2.0 * PI / (sides to double)
+    a1 = ((i + 1) to double) * 2.0 * PI / (sides to double)
+    am = (a0 + a1) * 0.5
+    c0 = m.math_cos(a0)
+    s0 = m.math_sin(a0)
+    c1 = m.math_cos(a1)
+    s1 = m.math_sin(a1)
+    nx0 = if sides <= 12: m.math_cos(am) else: c0
+    nz0 = if sides <= 12: m.math_sin(am) else: s0
+    nx1 = if sides <= 12: m.math_cos(am) else: c1
+    nz1 = if sides <= 12: m.math_sin(am) else: s1
+    u0 = (i to double) / (sides to double)
+    u1 = ((i + 1) to double) / (sides to double)
+    v0 = mesh_push_vert(c0 * radius, 0.0, s0 * radius, nx0, 0.0, nz0, u0, 0.0)
+    v1 = mesh_push_vert(c1 * radius, 0.0, s1 * radius, nx1, 0.0, nz1, u1, 0.0)
+    v2 = mesh_push_vert(c1 * radius, height, s1 * radius, nx1, 0.0, nz1, u1, 1.0)
+    v3 = mesh_push_vert(c0 * radius, height, s0 * radius, nx0, 0.0, nz0, u0, 1.0)
+    mesh_push_tri(v0, v2, v1)
+    mesh_push_tri(v0, v3, v2)
+
+  # Top cap
+  top_c = mesh_push_vert(0.0, height, 0.0, 0.0, 1.0, 0.0, 0.5, 0.5)
+  for i in 0..<sides:
+    a0 = (i to double) * 2.0 * PI / (sides to double)
+    a1 = ((i + 1) to double) * 2.0 * PI / (sides to double)
+    vt0 = mesh_push_vert(m.math_cos(a0) * radius, height, m.math_sin(a0) * radius, 0.0, 1.0, 0.0, 0.5, 0.5)
+    vt1 = mesh_push_vert(m.math_cos(a1) * radius, height, m.math_sin(a1) * radius, 0.0, 1.0, 0.0, 0.5, 0.5)
+    mesh_push_tri(top_c, vt1, vt0)
+  unsafe:
+    return gl.upload_mesh(g_vbuf.asPtr(), g_vlen, g_ibuf.asPtr(), g_ilen)
+
+# Builds a UV sphere or architectural slightly-pointed golden dome (hemi=true -> dome)
+build_sphere_or_dome(rings: int, sectors: int, radius: double, hemi: bool) -> gl.GpuMesh:
+  mesh_reset()
+  max_phi = if hemi: PI * 0.52 else: PI
+  for r in 0..rings:
+    v = (r to double) / (rings to double)
+    phi = v * max_phi
+    sp = m.math_sin(phi)
+    cp = m.math_cos(phi)
+    # Slight architectural swell for the Dome of the Rock silhouette
+    rad_scale = if hemi: (1.0 + 0.06 * m.math_sin(v * PI)) else: 1.0
+    y_scale = if hemi: 1.12 else: 1.0
+    for s in 0..sectors:
+      u = (s to double) / (sectors to double)
+      theta = u * 2.0 * PI
+      ct = m.math_cos(theta)
+      st = m.math_sin(theta)
+      nx = sp * ct
+      ny = cp
+      nz = sp * st
+      px = nx * radius * rad_scale
+      py = ny * radius * y_scale
+      pz = nz * radius * rad_scale
+      _ = mesh_push_vert(px, py, pz, nx, ny, nz, u, v)
+
+  stride = sectors + 1
+  for r in 0..<rings:
+    for s in 0..<sectors:
+      a = r * stride + s
+      b = (r + 1) * stride + s
+      c = (r + 1) * stride + (s + 1)
+      d = r * stride + (s + 1)
+      mesh_push_tri(a, c, b)
+      mesh_push_tri(a, d, c)
+  unsafe:
+    return gl.upload_mesh(g_vbuf.asPtr(), g_vlen, g_ibuf.asPtr(), g_ilen)
+
+draw_pbr_mesh(vao: u32, cnt: i32, model: m3.Mat4, r: double, g: double, b: double, met: double, rough: double, mat_mode: int) -> void:
+  var m_copy = model
+  unsafe:
+    gl.uniform_mat4(g_u_model, m_copy.m.asPtr())
+  gl.uniform_3f(g_u_albedo, r, g, b)
+  gl.uniform_1f(g_u_metallic, met)
+  gl.uniform_1f(g_u_roughness, rough)
+  gl.uniform_1i(g_u_mat_mode, mat_mode)
+  mesh = gl.GpuMesh(vao: vao, vbo: 0 to u32, ebo: 0 to u32, index_count: cnt)
+  gl.draw_mesh(mesh)
+
+app_on_init(w: i32, h: i32) -> void:
+  gl.viewport(0, 0, w to int, h to int)
+  gl.enable(gl.GL_DEPTH_TEST)
+  gl.depth_func(gl.GL_LEQUAL)
+  gl.enable(gl.GL_CULL_FACE)
+  gl.cull_face(gl.GL_BACK)
+
+  renderer = gl.gpu_info_string(gl.GL_RENDERER)
+  version = gl.gpu_info_string(gl.GL_VERSION)
+  android.log_info("Quds3D", "GPU Renderer: {renderer}")
+  android.log_info("Quds3D", "GPU Version:  {version}")
+
+  g_pbr_prog = gl.create_program(PBR_VERT_SRC, PBR_FRAG_SRC)
+  g_sky_prog = gl.create_program(SKY_VERT_SRC, SKY_FRAG_SRC)
+
+  g_u_model = gl.uniform_loc(g_pbr_prog, "uModel")
+  g_u_view = gl.uniform_loc(g_pbr_prog, "uView")
+  g_u_proj = gl.uniform_loc(g_pbr_prog, "uProj")
+  g_u_cam = gl.uniform_loc(g_pbr_prog, "uCamPos")
+  g_u_albedo = gl.uniform_loc(g_pbr_prog, "uAlbedo")
+  g_u_metallic = gl.uniform_loc(g_pbr_prog, "uMetallic")
+  g_u_roughness = gl.uniform_loc(g_pbr_prog, "uRoughness")
+  g_u_time = gl.uniform_loc(g_pbr_prog, "uTime")
+  g_u_mat_mode = gl.uniform_loc(g_pbr_prog, "uMatMode")
+  g_u_mood = gl.uniform_loc(g_pbr_prog, "uMood")
+  g_u_lpos0 = gl.uniform_loc(g_pbr_prog, "uLightPos0")
+  g_u_lcol0 = gl.uniform_loc(g_pbr_prog, "uLightCol0")
+  g_u_lpos1 = gl.uniform_loc(g_pbr_prog, "uLightPos1")
+  g_u_lcol1 = gl.uniform_loc(g_pbr_prog, "uLightCol1")
+  g_u_sky_mood = gl.uniform_loc(g_sky_prog, "uMood")
+  g_u_sky_time = gl.uniform_loc(g_sky_prog, "uTime")
+
+  msky = build_sky_quad()
+  g_mesh_sky_vao = msky.vao
+  g_mesh_sky_vbo = msky.vbo
+  g_mesh_sky_ebo = msky.ebo
+  g_mesh_sky_cnt = msky.index_count
+
+  mfl = build_floor_quad(18.0)
+  g_mesh_floor_vao = mfl.vao
+  g_mesh_floor_vbo = mfl.vbo
+  g_mesh_floor_ebo = mfl.ebo
+  g_mesh_floor_cnt = mfl.index_count
+
+  moct = build_prism(8, 2.35, 1.35)
+  g_mesh_oct_vao = moct.vao
+  g_mesh_oct_vbo = moct.vbo
+  g_mesh_oct_ebo = moct.ebo
+  g_mesh_oct_cnt = moct.index_count
+
+  mdrm = build_prism(32, 1.28, 0.92)
+  g_mesh_drum_vao = mdrm.vao
+  g_mesh_drum_vbo = mdrm.vbo
+  g_mesh_drum_ebo = mdrm.ebo
+  g_mesh_drum_cnt = mdrm.index_count
+
+  mdom = build_sphere_or_dome(20, 32, 1.30, true)
+  g_mesh_dome_vao = mdom.vao
+  g_mesh_dome_vbo = mdom.vbo
+  g_mesh_dome_ebo = mdom.ebo
+  g_mesh_dome_cnt = mdom.index_count
+
+  morb = build_sphere_or_dome(12, 18, 0.16, false)
+  g_mesh_orb_vao = morb.vao
+  g_mesh_orb_vbo = morb.vbo
+  g_mesh_orb_ebo = morb.ebo
+  g_mesh_orb_cnt = morb.index_count
+
+  android.log_info("Quds3D", "Al-Quds 3D PBR scene initialized on Android GLES 3.0")
+
+app_on_frame(st_ptr: Ptr<android.FrameState>) -> void:
+  var st = android.FrameState()
+  unsafe:
+    st = st_ptr.read()
+
+  # Touch interaction: drag orbits camera, short tap cycles Sunset -> Night -> Noon!
+  if st.touch_down:
+    g_cam_yaw = g_cam_yaw - st.touch_dx * 0.0065
+    g_cam_pitch = g_cam_pitch + st.touch_dy * 0.0045
+    adx = if st.touch_dx < 0.0: -st.touch_dx else: st.touch_dx
+    ady = if st.touch_dy < 0.0: -st.touch_dy else: st.touch_dy
+    g_drag_accum = g_drag_accum + adx + ady
+    g_was_down = true
+  else:
+    if g_was_down:
+      if g_drag_accum < 28.0:
+        g_mood = (g_mood + 1) % 3
+      g_drag_accum = 0.0
+      g_was_down = false
+    # Gentle idle turntable rotation when not touching
+    g_cam_yaw = g_cam_yaw + st.dt * 0.30
+
+  if g_cam_pitch < 0.10:
+    g_cam_pitch = 0.10
+  if g_cam_pitch > 1.15:
+    g_cam_pitch = 1.15
+
+  w = if st.width > 0: st.width else: 1080
+  h = if st.height > 0: st.height else: 1920
+  aspect = (w to double) / (h to double)
+
+  gl.viewport(0, 0, w, h)
+  gl.clear_color(0.05, 0.07, 0.12, 1.0)
+  gl.clear(gl.GL_COLOR_BUFFER_BIT | gl.GL_DEPTH_BUFFER_BIT)
+
+  # 1. Procedural Sky Pass
+  gl.disable(gl.GL_CULL_FACE)
+  gl.depth_mask(false)
+  gl.use_program(g_sky_prog)
+  gl.uniform_1i(g_u_sky_mood, g_mood)
+  gl.uniform_1f(g_u_sky_time, st.elapsed)
+  sky_mesh = gl.GpuMesh(vao: g_mesh_sky_vao, vbo: 0 to u32, ebo: 0 to u32, index_count: g_mesh_sky_cnt)
+  gl.draw_mesh(sky_mesh)
+  gl.depth_mask(true)
+  gl.enable(gl.GL_CULL_FACE)
+
+  # 2. Orbit Camera + Perspective Matrix
+  cam_dist = if aspect < 0.85: 12.6 else: 8.4
+  cp = m.math_cos(g_cam_pitch)
+  sp = m.math_sin(g_cam_pitch)
+  cam_x = m.math_sin(g_cam_yaw) * cp * cam_dist
+  cam_y = 1.65 + sp * cam_dist
+  cam_z = m.math_cos(g_cam_yaw) * cp * cam_dist
+  eye = m3.vec3(cam_x, cam_y, cam_z)
+  target = m3.vec3(0.0, 1.95, 0.0)
+  up = m3.vec3(0.0, 1.0, 0.0)
+
+  var view = m3.mat4_look_at(eye, target, up)
+  var proj = m3.mat4_perspective(46.0, aspect, 0.1, 80.0)
+
+  # Orbiting golden & cyan lantern lights
+  la0 = st.elapsed * 0.85
+  lx0 = m.math_cos(la0) * 3.8
+  ly0 = 2.6 + m.math_sin(st.elapsed * 1.6) * 0.45
+  lz0 = m.math_sin(la0) * 3.8
+
+  la1 = -st.elapsed * 0.62 + 2.2
+  lx1 = m.math_cos(la1) * 4.2
+  ly1 = 3.1 + m.math_cos(st.elapsed * 1.3) * 0.40
+  lz1 = m.math_sin(la1) * 4.2
+
+  gl.use_program(g_pbr_prog)
+  unsafe:
+    gl.uniform_mat4(g_u_view, view.m.asPtr())
+    gl.uniform_mat4(g_u_proj, proj.m.asPtr())
+  gl.uniform_3f(g_u_cam, cam_x, cam_y, cam_z)
+  gl.uniform_1f(g_u_time, st.elapsed)
+  gl.uniform_1i(g_u_mood, g_mood)
+  gl.uniform_3f(g_u_lpos0, lx0, ly0, lz0)
+  gl.uniform_3f(g_u_lcol0, 11.0, 7.6, 2.8)
+  gl.uniform_3f(g_u_lpos1, lx1, ly1, lz1)
+  gl.uniform_3f(g_u_lcol1, 2.6, 7.4, 11.0)
+
+  # 3. Marble Courtyard Floor
+  draw_pbr_mesh(g_mesh_floor_vao, g_mesh_floor_cnt, m3.mat4_identity(), 0.85, 0.80, 0.72, 0.05, 0.30, 1)
+
+  # 4. Raised Octagonal Stone Platform
+  plat_m = m3.mat4_mul(m3.mat4_translate(0.0, 0.0, 0.0), m3.mat4_scale(1.22, 0.24, 1.22))
+  draw_pbr_mesh(g_mesh_oct_vao, g_mesh_oct_cnt, plat_m, 0.86, 0.80, 0.69, 0.04, 0.55, 0)
+
+  # 5. Octagonal Sanctuary Walls (Jerusalem limestone + turquoise & gold mosaic band)
+  sanct_m = m3.mat4_translate(0.0, 0.32, 0.0)
+  draw_pbr_mesh(g_mesh_oct_vao, g_mesh_oct_cnt, sanct_m, 0.85, 0.78, 0.66, 0.08, 0.45, 2)
+
+  # 6. Cylindrical Mosaic Drum
+  drum_m = m3.mat4_translate(0.0, 1.65, 0.0)
+  draw_pbr_mesh(g_mesh_drum_vao, g_mesh_drum_cnt, drum_m, 0.84, 0.76, 0.62, 0.12, 0.35, 2)
+
+  # 7. Iconic Metallic Golden Dome (PBR gold: albedo=(1.0, 0.78, 0.24), metallic=0.96, roughness=0.18)
+  dome_m = m3.mat4_translate(0.0, 2.52, 0.0)
+  draw_pbr_mesh(g_mesh_dome_vao, g_mesh_dome_cnt, dome_m, 1.0, 0.78, 0.24, 0.96, 0.18, 0)
+
+  # 8. Golden Finial Spire & Crown Orb
+  spire_m = m3.mat4_mul(m3.mat4_translate(0.0, 3.92, 0.0), m3.mat4_scale(0.05, 0.75, 0.05))
+  draw_pbr_mesh(g_mesh_drum_vao, g_mesh_drum_cnt, spire_m, 1.0, 0.82, 0.28, 0.98, 0.14, 0)
+  crown_m = m3.mat4_mul(m3.mat4_translate(0.0, 4.65, 0.0), m3.mat4_scale(0.85, 0.85, 0.85))
+  draw_pbr_mesh(g_mesh_orb_vao, g_mesh_orb_cnt, crown_m, 1.0, 0.84, 0.30, 0.98, 0.12, 0)
+
+  # 9. Four Corner Decorative Golden Pillars around the Octagon
+  for i in 0..<4:
+    ang = (i to double) * (PI * 0.5) + (PI * 0.25)
+    px = m.math_cos(ang) * 3.1
+    pz = m.math_sin(ang) * 3.1
+    pil_m = m3.mat4_mul(m3.mat4_translate(px, 0.0, pz), m3.mat4_scale(0.14, 1.65, 0.14))
+    draw_pbr_mesh(g_mesh_drum_vao, g_mesh_drum_cnt, pil_m, 0.88, 0.83, 0.74, 0.05, 0.42, 0)
+    cap_m = m3.mat4_mul(m3.mat4_translate(px, 1.62, pz), m3.mat4_scale(0.95, 0.95, 0.95))
+    draw_pbr_mesh(g_mesh_orb_vao, g_mesh_orb_cnt, cap_m, 0.98, 0.78, 0.26, 0.94, 0.18, 0)
+
+  # 10. Orbiting Emissive Light Lanterns
+  draw_pbr_mesh(g_mesh_orb_vao, g_mesh_orb_cnt, m3.mat4_translate(lx0, ly0, lz0), 1.0, 0.78, 0.32, 0.0, 0.2, 3)
+  draw_pbr_mesh(g_mesh_orb_vao, g_mesh_orb_cnt, m3.mat4_translate(lx1, ly1, lz1), 0.35, 0.82, 1.0, 0.0, 0.2, 3)
+
+app_on_shutdown() -> void:
+  gl.destroy_mesh(gl.GpuMesh(vao: g_mesh_sky_vao, vbo: g_mesh_sky_vbo, ebo: g_mesh_sky_ebo, index_count: g_mesh_sky_cnt))
+  gl.destroy_mesh(gl.GpuMesh(vao: g_mesh_floor_vao, vbo: g_mesh_floor_vbo, ebo: g_mesh_floor_ebo, index_count: g_mesh_floor_cnt))
+  gl.destroy_mesh(gl.GpuMesh(vao: g_mesh_oct_vao, vbo: g_mesh_oct_vbo, ebo: g_mesh_oct_ebo, index_count: g_mesh_oct_cnt))
+  gl.destroy_mesh(gl.GpuMesh(vao: g_mesh_drum_vao, vbo: g_mesh_drum_vbo, ebo: g_mesh_drum_ebo, index_count: g_mesh_drum_cnt))
+  gl.destroy_mesh(gl.GpuMesh(vao: g_mesh_dome_vao, vbo: g_mesh_dome_vbo, ebo: g_mesh_dome_ebo, index_count: g_mesh_dome_cnt))
+  gl.destroy_mesh(gl.GpuMesh(vao: g_mesh_orb_vao, vbo: g_mesh_orb_vbo, ebo: g_mesh_orb_ebo, index_count: g_mesh_orb_cnt))
+  if g_pbr_prog != (0 to u32):
+    gl.delete_program(g_pbr_prog)
+    g_pbr_prog = 0 to u32
+  if g_sky_prog != (0 to u32):
+    gl.delete_program(g_sky_prog)
+    g_sky_prog = 0 to u32
+
+# =========================================================================
+# Official Android NativeActivity Exported Entry Point
+# =========================================================================
+@export("ANativeActivity_onCreate")
+public ANativeActivity_onCreate(activity: Ptr<android.ANativeActivity>, saved_state: Ptr<void>, saved_size: usize) -> void:
+  unsafe:
+    android.attach_activity(activity, fn_ptr(app_on_init), fn_ptr(app_on_frame), fn_ptr(app_on_shutdown))

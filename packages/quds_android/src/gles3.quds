@@ -1,0 +1,254 @@
+# quds_android/gles3 — 100% Pure Quds OpenGL ES 3.0 Direct C-ABI Bindings
+# Zero C files, zero C headers! Links directly against Android's libGLESv3.so.
+
+# OpenGL ES 3.0 Constants
+public const GL_DEPTH_BUFFER_BIT: u32     = 0x00000100 to u32
+public const GL_COLOR_BUFFER_BIT: u32     = 0x00004000 to u32
+public const GL_TRIANGLES: u32            = 0x0004 to u32
+public const GL_LESS: u32                 = 0x0201 to u32
+public const GL_LEQUAL: u32               = 0x0203 to u32
+public const GL_SRC_ALPHA: u32            = 0x0302 to u32
+public const GL_ONE_MINUS_SRC_ALPHA: u32  = 0x0303 to u32
+public const GL_BACK: u32                 = 0x0405 to u32
+public const GL_CULL_FACE: u32            = 0x0B44 to u32
+public const GL_DEPTH_TEST: u32           = 0x0B71 to u32
+public const GL_BLEND: u32                = 0x0BE2 to u32
+public const GL_UNSIGNED_BYTE: u32        = 0x1401 to u32
+public const GL_UNSIGNED_INT: u32         = 0x1405 to u32
+public const GL_FLOAT: u32                = 0x1406 to u32
+public const GL_RGBA: u32                 = 0x1908 to u32
+public const GL_VENDOR: u32               = 0x1F00 to u32
+public const GL_RENDERER: u32             = 0x1F01 to u32
+public const GL_VERSION: u32              = 0x1F02 to u32
+public const GL_ARRAY_BUFFER: u32         = 0x8892 to u32
+public const GL_ELEMENT_ARRAY_BUFFER: u32 = 0x8893 to u32
+public const GL_STATIC_DRAW: u32          = 0x88E4 to u32
+public const GL_FRAGMENT_SHADER: u32      = 0x8B30 to u32
+public const GL_VERTEX_SHADER: u32        = 0x8B31 to u32
+public const GL_COMPILE_STATUS: u32       = 0x8B81 to u32
+public const GL_LINK_STATUS: u32          = 0x8B82 to u32
+
+extern "C":
+  # liblog (for shader compile diagnostics)
+  __android_log_write(prio: c_int, tag: Ptr<u8>, text: Ptr<u8>) -> c_int
+
+  # libGLESv3
+  glViewport(x: i32, y: i32, width: i32, height: i32) -> void
+  glClearColor(r: f32, g: f32, b: f32, a: f32) -> void
+  glClear(mask: u32) -> void
+  glEnable(cap: u32) -> void
+  glDisable(cap: u32) -> void
+  glDepthFunc(func: u32) -> void
+  glDepthMask(flag: u8) -> void
+  glCullFace(mode: u32) -> void
+  glBlendFunc(sfactor: u32, dfactor: u32) -> void
+  glGetString(name: u32) -> Ptr<u8>
+  glFinish() -> void
+
+  glCreateShader(stype: u32) -> u32
+  glShaderSource(shader: u32, count: i32, strings: Ptr<Ptr<u8>>, lengths: Ptr<i32>) -> void
+  glCompileShader(shader: u32) -> void
+  glGetShaderiv(shader: u32, pname: u32, params: Ptr<i32>) -> void
+  glGetShaderInfoLog(shader: u32, max_len: i32, out_len: Ptr<i32>, info_log: Ptr<u8>) -> void
+  glDeleteShader(shader: u32) -> void
+
+  glCreateProgram() -> u32
+  glAttachShader(program: u32, shader: u32) -> void
+  glLinkProgram(program: u32) -> void
+  glGetProgramiv(program: u32, pname: u32, params: Ptr<i32>) -> void
+  glGetProgramInfoLog(program: u32, max_len: i32, out_len: Ptr<i32>, info_log: Ptr<u8>) -> void
+  glUseProgram(program: u32) -> void
+  glDeleteProgram(program: u32) -> void
+
+  glGetUniformLocation(program: u32, name: Ptr<u8>) -> i32
+  glUniform1i(loc: i32, v0: i32) -> void
+  glUniform1f(loc: i32, v0: f32) -> void
+  glUniform3f(loc: i32, v0: f32, v1: f32, v2: f32) -> void
+  glUniformMatrix4fv(loc: i32, count: i32, transpose: u8, mat_vals: Ptr<f32>) -> void
+
+  glGenVertexArrays(n: i32, arrays: Ptr<u32>) -> void
+  glBindVertexArray(array: u32) -> void
+  glDeleteVertexArrays(n: i32, arrays: Ptr<u32>) -> void
+  glGenBuffers(n: i32, buffers: Ptr<u32>) -> void
+  glBindBuffer(target: u32, buffer: u32) -> void
+  glBufferData(target: u32, size: isize, data: Ptr<void>, usage: u32) -> void
+  glDeleteBuffers(n: i32, buffers: Ptr<u32>) -> void
+  glEnableVertexAttribArray(index: u32) -> void
+  glVertexAttribPointer(index: u32, size: i32, dtype: u32, normalized: u8, stride: i32, pointer: Ptr<void>) -> void
+  glDrawElements(mode: u32, count: i32, itype: u32, indices: Ptr<void>) -> void
+
+public viewport(x: int, y: int, w: int, h: int) -> void:
+  unsafe:
+    glViewport(x to i32, y to i32, w to i32, h to i32)
+
+public clear_color(r: double, g: double, b: double, a: double) -> void:
+  unsafe:
+    glClearColor(r to f32, g to f32, b to f32, a to f32)
+
+public clear(mask: u32) -> void:
+  unsafe:
+    glClear(mask)
+
+public enable(cap: u32) -> void:
+  unsafe:
+    glEnable(cap)
+
+public disable(cap: u32) -> void:
+  unsafe:
+    glDisable(cap)
+
+public depth_func(f: u32) -> void:
+  unsafe:
+    glDepthFunc(f)
+
+public depth_mask(write_depth: bool) -> void:
+  unsafe:
+    glDepthMask(if write_depth: 1 to u8 else: 0 to u8)
+
+public cull_face(mode: u32) -> void:
+  unsafe:
+    glCullFace(mode)
+
+public blend_func(sf: u32, df: u32) -> void:
+  unsafe:
+    glBlendFunc(sf, df)
+
+public use_program(prog: u32) -> void:
+  unsafe:
+    glUseProgram(prog)
+
+public delete_program(prog: u32) -> void:
+  unsafe:
+    glDeleteProgram(prog)
+
+public uniform_loc(prog: u32, name: String) -> i32:
+  unsafe:
+    return glGetUniformLocation(prog, name.asCStr())
+
+public uniform_1i(loc: i32, v: int) -> void:
+  if loc >= (0 to i32):
+    unsafe:
+      glUniform1i(loc, v to i32)
+
+public uniform_1f(loc: i32, v: double) -> void:
+  if loc >= (0 to i32):
+    unsafe:
+      glUniform1f(loc, v to f32)
+
+public uniform_3f(loc: i32, x: double, y: double, z: double) -> void:
+  if loc >= (0 to i32):
+    unsafe:
+      glUniform3f(loc, x to f32, y to f32, z to f32)
+
+public uniform_mat4(loc: i32, data: Ptr<f32>) -> void:
+  if loc >= (0 to i32):
+    unsafe:
+      glUniformMatrix4fv(loc, 1 to i32, 0 to u8, data)
+
+public gpu_info_string(pname: u32) -> String:
+  unsafe:
+    p = glGetString(pname)
+    if p == null:
+      return "unknown"
+    return cstr_to_string(p)
+
+compile_shader(stype: u32, src: String) -> u32:
+  unsafe:
+    sh = glCreateShader(stype)
+    var src_ptr: Ptr<u8> = src.asCStr()
+    glShaderSource(sh, 1 to i32, addr_of(src_ptr), null)
+    glCompileShader(sh)
+    var ok: i32 = 0 to i32
+    glGetShaderiv(sh, GL_COMPILE_STATUS, addr_of(ok))
+    if ok == (0 to i32):
+      var log_buf: [u8; 512] = [0 to u8; 512]
+      var log_len: i32 = 0 to i32
+      glGetShaderInfoLog(sh, 511 to i32, addr_of(log_len), log_buf.asPtr())
+      __android_log_write(6 to c_int, "QudsGLES3".asCStr(), log_buf.asPtr())
+      glDeleteShader(sh)
+      return 0 to u32
+    return sh
+
+public create_program(vert_src: String, frag_src: String) -> u32:
+  vs = compile_shader(GL_VERTEX_SHADER, vert_src)
+  if vs == (0 to u32):
+    return 0 to u32
+  fs = compile_shader(GL_FRAGMENT_SHADER, frag_src)
+  if fs == (0 to u32):
+    unsafe:
+      glDeleteShader(vs)
+    return 0 to u32
+  unsafe:
+    prog = glCreateProgram()
+    glAttachShader(prog, vs)
+    glAttachShader(prog, fs)
+    glLinkProgram(prog)
+    glDeleteShader(vs)
+    glDeleteShader(fs)
+    var ok: i32 = 0 to i32
+    glGetProgramiv(prog, GL_LINK_STATUS, addr_of(ok))
+    if ok == (0 to i32):
+      var log_buf: [u8; 512] = [0 to u8; 512]
+      var log_len: i32 = 0 to i32
+      glGetProgramInfoLog(prog, 511 to i32, addr_of(log_len), log_buf.asPtr())
+      __android_log_write(6 to c_int, "QudsGLES3".asCStr(), log_buf.asPtr())
+      glDeleteProgram(prog)
+      return 0 to u32
+    return prog
+
+public value class GpuMesh:
+  vao: u32 = 0 to u32
+  vbo: u32 = 0 to u32
+  ebo: u32 = 0 to u32
+  index_count: i32 = 0 to i32
+
+# Upload interleaved [pos3, norm3, uv2] = 8 f32 floats per vertex (32 bytes stride)
+public upload_mesh(verts: Ptr<f32>, vert_floats: int, indices: Ptr<u32>, index_count: int) -> GpuMesh:
+  var m = GpuMesh()
+  m.index_count = index_count to i32
+  unsafe:
+    var vao: u32 = 0 to u32
+    var vbo: u32 = 0 to u32
+    var ebo: u32 = 0 to u32
+    glGenVertexArrays(1 to i32, addr_of(vao))
+    glGenBuffers(1 to i32, addr_of(vbo))
+    glGenBuffers(1 to i32, addr_of(ebo))
+    glBindVertexArray(vao)
+    glBindBuffer(GL_ARRAY_BUFFER, vbo)
+    glBufferData(GL_ARRAY_BUFFER, (vert_floats * 4) to isize, verts to Ptr<void>, GL_STATIC_DRAW)
+    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, ebo)
+    glBufferData(GL_ELEMENT_ARRAY_BUFFER, (index_count * 4) to isize, indices to Ptr<void>, GL_STATIC_DRAW)
+    # location 0: position (3 floats @ offset 0)
+    glEnableVertexAttribArray(0 to u32)
+    glVertexAttribPointer(0 to u32, 3 to i32, GL_FLOAT, 0 to u8, 32 to i32, null)
+    # location 1: normal (3 floats @ offset 12)
+    glEnableVertexAttribArray(1 to u32)
+    glVertexAttribPointer(1 to u32, 3 to i32, GL_FLOAT, 0 to u8, 32 to i32, (12 to usize) to Ptr<void>)
+    # location 2: uv (2 floats @ offset 24)
+    glEnableVertexAttribArray(2 to u32)
+    glVertexAttribPointer(2 to u32, 2 to i32, GL_FLOAT, 0 to u8, 32 to i32, (24 to usize) to Ptr<void>)
+    glBindVertexArray(0 to u32)
+    m.vao = vao
+    m.vbo = vbo
+    m.ebo = ebo
+  return m
+
+public draw_mesh(m: GpuMesh) -> void:
+  if m.vao == (0 to u32) or m.index_count <= (0 to i32):
+    return
+  unsafe:
+    glBindVertexArray(m.vao)
+    glDrawElements(GL_TRIANGLES, m.index_count, GL_UNSIGNED_INT, null)
+    glBindVertexArray(0 to u32)
+
+public destroy_mesh(m: GpuMesh) -> void:
+  unsafe:
+    var vao = m.vao
+    var vbo = m.vbo
+    var ebo = m.ebo
+    if ebo != (0 to u32):
+      glDeleteBuffers(1 to i32, addr_of(ebo))
+    if vbo != (0 to u32):
+      glDeleteBuffers(1 to i32, addr_of(vbo))
+    if vao != (0 to u32):
+      glDeleteVertexArrays(1 to i32, addr_of(vao))

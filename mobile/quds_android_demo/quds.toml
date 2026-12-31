@@ -1,0 +1,11 @@
+[package]
+name = "qudsapp"
+version = "0.1.0"
+entry = "src/main.quds"
+
+[build]
+opt = "release"
+shared = true
+
+[target.android.dependencies]
+quds_android = { path = "../../packages/quds_android" }

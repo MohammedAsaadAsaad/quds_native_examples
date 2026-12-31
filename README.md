@@ -36,9 +36,15 @@
 | [`cli/quds_db_bench`](cli/quds_db_bench) | **مُختبِر وقياس أداء `QudsDB`** — اختبار ضغط متعدد الخيوط (4 خيوط OS عبر `task_group` و`Mutex.lock/unlock`)، استرداد أعطال WAL، وضغط البيانات فوق حزمة `packages/quds_db` (**100% قدس، 0 سطر C**) | **102 KB** (Linux) / **191 KB** (Win64) |
 | [`cli/cli_analyzer`](cli/cli_analyzer) | **محلل ملفات سريع** يستورد حزمة `quds_kit` ويبرهن حذف الكود غير المستخدم بالكامل عبر Tree Shaking | **27 KB** |
 
+### 📱 تطبيقات الهواتف المحمولة (`mobile/`)
+| التطبيق | الوصف | الحجم التنفيذي |
+|---|---|---|
+| [`mobile/quds_android_demo`](mobile/quds_android_demo) | **قدس أندرويد ثلاثي الأبعاد (Quds 3D APK)** — تطبيق أندرويد أصيل **100% بلغة قدس الخالصة** (`NativeActivity` + `EGL 1.4` + `OpenGL ES 3.0` PBR + لمس `ALooper` + صفر ملفات `.c`/`.h` + `hasCode="false"` بلا أي `.dex`)؛ يضم مكتبتي `arm64-v8a` و `x86_64` بمحاذاة `16 KB` وتوقيع `APK v2/v3` | **98 KB** (`arm64-v8a`) / **99 KB** (`x86_64`) / **237 KB** (`APK` موقّع) |
+
 ### 📦 الحزم المشتركة (`packages/`)
 | الحزمة | الوصف |
 |---|---|
+| [`packages/quds_android`](packages/quds_android) | **حزمة أندرويد الأصلية (100% قدس خالصة — 0 ملف `.c`/`.h`)** — ربط مباشر لـ `ANativeActivity` و `EGL 1.4` و `OpenGL ES 3.0` و `ALooper`/`AInputQueue` (اللمس) و `liblog` (`logcat`) وخيط رسم مستقل `pthread` |
 | [`packages/quds_3d`](packages/quds_3d) | **محرك ثلاثي الأبعاد OpenGL 3.3 Core PBR (100% قدس خالصة — 0 ملف `.c`/`.h`)** — رياضيات 3D (`Vec3`/`Mat4`)، مولّد مجسمات إجرائي، جدول دوال GPU محمّل ديناميكياً (`static var CFn`)، وتظليل GLSL مدمج عبر `embed_text` |
 | [`packages/quds_3d_linux`](packages/quds_3d_linux) و [`packages/quds_3d_windows`](packages/quds_3d_windows) | **مزوّدا سياق OpenGL الأصيلان لـ Linux (X11+GLX) و Windows (Win32+WGL)** — 100% قدس خالصة تحمّل `libGL.so.1` و `opengl32.dll` وقت التشغيل عبر `std/dynlib` بدون ربط ثابت بـ `-lGL` أو `-lopengl32` |
 | [`packages/quds_gfx_linux`](packages/quds_gfx_linux) | **حزمة الرسوميات والواجهات الأصلية لـ Linux (100% قدس خالصة — 0 ملف `.c`/`.h`)** — استدعاء مباشر لـ X11 و FreeType2 و Fontconfig عبر `extern "C"` بدون ترويسات + `union XEvent` + تشكيل عربي/BiDi + رسوم SDF + مكوّنات **GNOME Adwaita** بواجهة `quds_gfx` الموحّدة |
