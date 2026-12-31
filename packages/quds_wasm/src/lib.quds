@@ -1,0 +1,119 @@
+# quds_wasm — 100% Pure Quds WebAssembly + WebGL 2.0 Host Bindings
+# Zero C files, zero C headers! Maps cleanly to WebGL 2.0 (OpenGL ES 3.0) in the browser.
+
+# WebGL 2.0 / GLES 3.0 Constants
+public const GL_DEPTH_BUFFER_BIT: u32     = 0x00000100 to u32
+public const GL_COLOR_BUFFER_BIT: u32     = 0x00004000 to u32
+public const GL_TRIANGLES: u32            = 0x0004 to u32
+public const GL_LEQUAL: u32               = 0x0203 to u32
+public const GL_BACK: u32                 = 0x0405 to u32
+public const GL_CULL_FACE: u32            = 0x0B44 to u32
+public const GL_DEPTH_TEST: u32           = 0x0B71 to u32
+public const GL_UNSIGNED_INT: u32         = 0x1405 to u32
+public const GL_FLOAT: u32                = 0x1406 to u32
+public const GL_ARRAY_BUFFER: u32         = 0x8892 to u32
+public const GL_ELEMENT_ARRAY_BUFFER: u32 = 0x8893 to u32
+public const GL_STATIC_DRAW: u32          = 0x88E4 to u32
+public const GL_FRAGMENT_SHADER: u32      = 0x8B30 to u32
+public const GL_VERTEX_SHADER: u32        = 0x8B31 to u32
+
+# Browser Host Imports (env.*) — resolved automatically by wasm-ld --allow-undefined
+extern "C":
+  wgl_viewport(x: i32, y: i32, w: i32, h: i32) -> void
+  wgl_clear_color(r: f32, g: f32, b: f32, a: f32) -> void
+  wgl_clear(mask: u32) -> void
+  wgl_enable(cap: u32) -> void
+  wgl_disable(cap: u32) -> void
+  wgl_depth_func(func: u32) -> void
+  wgl_depth_mask(flag: i32) -> void
+  wgl_cull_face(mode: u32) -> void
+
+  wgl_create_program(vs_ptr: Ptr<u8>, vs_len: i32, fs_ptr: Ptr<u8>, fs_len: i32) -> i32
+  wgl_use_program(prog: i32) -> void
+  wgl_uniform_loc(prog: i32, name_ptr: Ptr<u8>, name_len: i32) -> i32
+  wgl_uniform_1i(loc: i32, v0: i32) -> void
+  wgl_uniform_1f(loc: i32, v0: f32) -> void
+  wgl_uniform_3f(loc: i32, v0: f32, v1: f32, v2: f32) -> void
+  wgl_uniform_mat4(loc: i32, mat_ptr: Ptr<f32>) -> void
+
+  wgl_upload_mesh(verts: Ptr<f32>, vert_floats: i32, indices: Ptr<u32>, index_count: i32) -> i32
+  wgl_draw_mesh(mesh_id: i32, index_count: i32) -> void
+
+public viewport(x: int, y: int, w: int, h: int) -> void:
+  unsafe:
+    wgl_viewport(x to i32, y to i32, w to i32, h to i32)
+
+public clear_color(r: double, g: double, b: double, a: double) -> void:
+  unsafe:
+    wgl_clear_color(r to f32, g to f32, b to f32, a to f32)
+
+public clear(mask: u32) -> void:
+  unsafe:
+    wgl_clear(mask)
+
+public enable(cap: u32) -> void:
+  unsafe:
+    wgl_enable(cap)
+
+public disable(cap: u32) -> void:
+  unsafe:
+    wgl_disable(cap)
+
+public depth_func(f: u32) -> void:
+  unsafe:
+    wgl_depth_func(f)
+
+public depth_mask(write_depth: bool) -> void:
+  unsafe:
+    wgl_depth_mask(if write_depth: 1 to i32 else: 0 to i32)
+
+public cull_face(mode: u32) -> void:
+  unsafe:
+    wgl_cull_face(mode)
+
+public create_program(vert_src: String, frag_src: String) -> i32:
+  unsafe:
+    return wgl_create_program(vert_src.asCStr(), vert_src.byteLength to i32, frag_src.asCStr(), frag_src.byteLength to i32)
+
+public use_program(prog: i32) -> void:
+  unsafe:
+    wgl_use_program(prog)
+
+public uniform_loc(prog: i32, name: String) -> i32:
+  unsafe:
+    return wgl_uniform_loc(prog, name.asCStr(), name.byteLength to i32)
+
+public uniform_1i(loc: i32, v: int) -> void:
+  if loc >= (0 to i32):
+    unsafe:
+      wgl_uniform_1i(loc, v to i32)
+
+public uniform_1f(loc: i32, v: double) -> void:
+  if loc >= (0 to i32):
+    unsafe:
+      wgl_uniform_1f(loc, v to f32)
+
+public uniform_3f(loc: i32, x: double, y: double, z: double) -> void:
+  if loc >= (0 to i32):
+    unsafe:
+      wgl_uniform_3f(loc, x to f32, y to f32, z to f32)
+
+public uniform_mat4(loc: i32, mat_ptr: Ptr<f32>) -> void:
+  if loc >= (0 to i32):
+    unsafe:
+      wgl_uniform_mat4(loc, mat_ptr)
+
+public value class WebMesh:
+  id: i32 = 0 to i32
+  index_count: i32 = 0 to i32
+
+public upload_mesh(verts: Ptr<f32>, vert_floats: int, indices: Ptr<u32>, index_count: int) -> WebMesh:
+  var mid: i32 = 0 to i32
+  unsafe:
+    mid = wgl_upload_mesh(verts, vert_floats to i32, indices, index_count to i32)
+  return WebMesh(id: mid, index_count: index_count to i32)
+
+public draw_mesh(m: WebMesh) -> void:
+  if m.id > (0 to i32) and m.index_count > (0 to i32):
+    unsafe:
+      wgl_draw_mesh(m.id, m.index_count)

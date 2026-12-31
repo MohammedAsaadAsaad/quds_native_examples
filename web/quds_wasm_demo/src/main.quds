@@ -1,0 +1,323 @@
+# Quds WebAssembly 3D — 100% Pure Quds WebGL 2.0 PBR Demo
+# Reuses the exact same GLSL ES 3.00 shaders as mobile/quds_android_demo!
+# Callback-driven (requestAnimationFrame) architecture ready for our upcoming cross-platform GPU renderer.
+
+use quds_wasm as gl
+use std/math as m
+use math3d as m3
+
+const PI: double = 3.141592653589793
+
+# Reusing the exact same GLSL ES 3.00 shaders shared with Android!
+const PBR_VERT_SRC: String = embed_text("../../../mobile/quds_android_demo/shaders/pbr_es3.vert")
+const PBR_FRAG_SRC: String = embed_text("../../../mobile/quds_android_demo/shaders/pbr_es3.frag")
+const SKY_VERT_SRC: String = embed_text("../../../mobile/quds_android_demo/shaders/sky_es3.vert")
+const SKY_FRAG_SRC: String = embed_text("../../../mobile/quds_android_demo/shaders/sky_es3.frag")
+
+static var g_pbr_prog: i32 = 0 to i32
+static var g_sky_prog: i32 = 0 to i32
+
+static var g_sky_id: i32 = 0 to i32
+static var g_sky_cnt: i32 = 0 to i32
+static var g_floor_id: i32 = 0 to i32
+static var g_floor_cnt: i32 = 0 to i32
+static var g_oct_id: i32 = 0 to i32
+static var g_oct_cnt: i32 = 0 to i32
+static var g_drum_id: i32 = 0 to i32
+static var g_drum_cnt: i32 = 0 to i32
+static var g_dome_id: i32 = 0 to i32
+static var g_dome_cnt: i32 = 0 to i32
+static var g_orb_id: i32 = 0 to i32
+static var g_orb_cnt: i32 = 0 to i32
+
+static var g_u_model: i32 = -1 to i32
+static var g_u_view: i32 = -1 to i32
+static var g_u_proj: i32 = -1 to i32
+static var g_u_cam: i32 = -1 to i32
+static var g_u_albedo: i32 = -1 to i32
+static var g_u_metallic: i32 = -1 to i32
+static var g_u_roughness: i32 = -1 to i32
+static var g_u_time: i32 = -1 to i32
+static var g_u_mat_mode: i32 = -1 to i32
+static var g_u_mood: i32 = -1 to i32
+static var g_u_lpos0: i32 = -1 to i32
+static var g_u_lcol0: i32 = -1 to i32
+static var g_u_lpos1: i32 = -1 to i32
+static var g_u_lcol1: i32 = -1 to i32
+static var g_u_sky_mood: i32 = -1 to i32
+static var g_u_sky_time: i32 = -1 to i32
+
+static var g_cam_yaw: double = 0.45
+static var g_cam_pitch: double = 0.26
+static var g_mood: i32 = 0 to i32
+static var g_auto_spin: i32 = 1 to i32
+
+static var g_vbuf: [f32; 16384] = [0.0 to f32; 16384]
+static var g_ibuf: [u32; 16384] = [0 to u32; 16384]
+static var g_vlen: int = 0
+static var g_ilen: int = 0
+
+mesh_reset() -> void:
+  g_vlen = 0
+  g_ilen = 0
+
+mesh_push_vert(px: double, py: double, pz: double, nx: double, ny: double, nz: double, u: double, v: double) -> int:
+  idx = g_vlen / 8
+  g_vbuf[g_vlen + 0] = px to f32
+  g_vbuf[g_vlen + 1] = py to f32
+  g_vbuf[g_vlen + 2] = pz to f32
+  g_vbuf[g_vlen + 3] = nx to f32
+  g_vbuf[g_vlen + 4] = ny to f32
+  g_vbuf[g_vlen + 5] = nz to f32
+  g_vbuf[g_vlen + 6] = u to f32
+  g_vbuf[g_vlen + 7] = v to f32
+  g_vlen = g_vlen + 8
+  return idx
+
+mesh_push_tri(a: int, b: int, c: int) -> void:
+  g_ibuf[g_ilen + 0] = a to u32
+  g_ibuf[g_ilen + 1] = b to u32
+  g_ibuf[g_ilen + 2] = c to u32
+  g_ilen = g_ilen + 3
+
+build_sky_quad() -> gl.WebMesh:
+  mesh_reset()
+  v0 = mesh_push_vert(-1.0, -1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0)
+  v1 = mesh_push_vert(1.0, -1.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0)
+  v2 = mesh_push_vert(1.0, 1.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0)
+  v3 = mesh_push_vert(-1.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 1.0)
+  mesh_push_tri(v0, v1, v2)
+  mesh_push_tri(v0, v2, v3)
+  unsafe:
+    return gl.upload_mesh(g_vbuf.asPtr(), g_vlen, g_ibuf.asPtr(), g_ilen)
+
+build_floor_quad(half_size: double) -> gl.WebMesh:
+  mesh_reset()
+  v0 = mesh_push_vert(-half_size, 0.0, -half_size, 0.0, 1.0, 0.0, 0.0, 0.0)
+  v1 = mesh_push_vert(-half_size, 0.0, half_size, 0.0, 1.0, 0.0, 0.0, 1.0)
+  v2 = mesh_push_vert(half_size, 0.0, half_size, 0.0, 1.0, 0.0, 1.0, 1.0)
+  v3 = mesh_push_vert(half_size, 0.0, -half_size, 0.0, 1.0, 0.0, 1.0, 0.0)
+  mesh_push_tri(v0, v1, v2)
+  mesh_push_tri(v0, v2, v3)
+  unsafe:
+    return gl.upload_mesh(g_vbuf.asPtr(), g_vlen, g_ibuf.asPtr(), g_ilen)
+
+build_prism(sides: int, radius: double, height: double) -> gl.WebMesh:
+  mesh_reset()
+  for i in 0..<sides:
+    a0 = (i to double) * 2.0 * PI / (sides to double)
+    a1 = ((i + 1) to double) * 2.0 * PI / (sides to double)
+    am = (a0 + a1) * 0.5
+    c0 = m.math_cos(a0)
+    s0 = m.math_sin(a0)
+    c1 = m.math_cos(a1)
+    s1 = m.math_sin(a1)
+    nx0 = if sides <= 12: m.math_cos(am) else: c0
+    nz0 = if sides <= 12: m.math_sin(am) else: s0
+    nx1 = if sides <= 12: m.math_cos(am) else: c1
+    nz1 = if sides <= 12: m.math_sin(am) else: s1
+    u0 = (i to double) / (sides to double)
+    u1 = ((i + 1) to double) / (sides to double)
+    v0 = mesh_push_vert(c0 * radius, 0.0, s0 * radius, nx0, 0.0, nz0, u0, 0.0)
+    v1 = mesh_push_vert(c1 * radius, 0.0, s1 * radius, nx1, 0.0, nz1, u1, 0.0)
+    v2 = mesh_push_vert(c1 * radius, height, s1 * radius, nx1, 0.0, nz1, u1, 1.0)
+    v3 = mesh_push_vert(c0 * radius, height, s0 * radius, nx0, 0.0, nz0, u0, 1.0)
+    mesh_push_tri(v0, v2, v1)
+    mesh_push_tri(v0, v3, v2)
+
+  top_c = mesh_push_vert(0.0, height, 0.0, 0.0, 1.0, 0.0, 0.5, 0.5)
+  for i in 0..<sides:
+    a0 = (i to double) * 2.0 * PI / (sides to double)
+    a1 = ((i + 1) to double) * 2.0 * PI / (sides to double)
+    vt0 = mesh_push_vert(m.math_cos(a0) * radius, height, m.math_sin(a0) * radius, 0.0, 1.0, 0.0, 0.5, 0.5)
+    vt1 = mesh_push_vert(m.math_cos(a1) * radius, height, m.math_sin(a1) * radius, 0.0, 1.0, 0.0, 0.5, 0.5)
+    mesh_push_tri(top_c, vt1, vt0)
+  unsafe:
+    return gl.upload_mesh(g_vbuf.asPtr(), g_vlen, g_ibuf.asPtr(), g_ilen)
+
+build_sphere_or_dome(rings: int, sectors: int, radius: double, hemi: bool) -> gl.WebMesh:
+  mesh_reset()
+  max_phi = if hemi: PI * 0.52 else: PI
+  for r in 0..rings:
+    v = (r to double) / (rings to double)
+    phi = v * max_phi
+    sp = m.math_sin(phi)
+    cp = m.math_cos(phi)
+    rad_scale = if hemi: (1.0 + 0.06 * m.math_sin(v * PI)) else: 1.0
+    y_scale = if hemi: 1.12 else: 1.0
+    for s in 0..sectors:
+      u = (s to double) / (sectors to double)
+      theta = u * 2.0 * PI
+      nx = sp * m.math_cos(theta)
+      ny = cp
+      nz = sp * m.math_sin(theta)
+      _ = mesh_push_vert(nx * radius * rad_scale, ny * radius * y_scale, nz * radius * rad_scale, nx, ny, nz, u, v)
+
+  stride = sectors + 1
+  for r in 0..<rings:
+    for s in 0..<sectors:
+      a = r * stride + s
+      b = (r + 1) * stride + s
+      c = (r + 1) * stride + (s + 1)
+      d = r * stride + (s + 1)
+      mesh_push_tri(a, c, b)
+      mesh_push_tri(a, d, c)
+  unsafe:
+    return gl.upload_mesh(g_vbuf.asPtr(), g_vlen, g_ibuf.asPtr(), g_ilen)
+
+draw_pbr_mesh(id: i32, cnt: i32, model: m3.Mat4, r: double, g: double, b: double, met: double, rough: double, mat_mode: int) -> void:
+  var m_copy = model
+  unsafe:
+    gl.uniform_mat4(g_u_model, m_copy.m.asPtr())
+  gl.uniform_3f(g_u_albedo, r, g, b)
+  gl.uniform_1f(g_u_metallic, met)
+  gl.uniform_1f(g_u_roughness, rough)
+  gl.uniform_1i(g_u_mat_mode, mat_mode)
+  gl.draw_mesh(gl.WebMesh(id: id, index_count: cnt))
+
+@export("quds_init")
+public quds_init(w: i32, h: i32) -> i32:
+  gl.viewport(0, 0, w to int, h to int)
+  gl.enable(gl.GL_DEPTH_TEST)
+  gl.depth_func(gl.GL_LEQUAL)
+  gl.enable(gl.GL_CULL_FACE)
+  gl.cull_face(gl.GL_BACK)
+
+  g_pbr_prog = gl.create_program(PBR_VERT_SRC, PBR_FRAG_SRC)
+  g_sky_prog = gl.create_program(SKY_VERT_SRC, SKY_FRAG_SRC)
+
+  g_u_model = gl.uniform_loc(g_pbr_prog, "uModel")
+  g_u_view = gl.uniform_loc(g_pbr_prog, "uView")
+  g_u_proj = gl.uniform_loc(g_pbr_prog, "uProj")
+  g_u_cam = gl.uniform_loc(g_pbr_prog, "uCamPos")
+  g_u_albedo = gl.uniform_loc(g_pbr_prog, "uAlbedo")
+  g_u_metallic = gl.uniform_loc(g_pbr_prog, "uMetallic")
+  g_u_roughness = gl.uniform_loc(g_pbr_prog, "uRoughness")
+  g_u_time = gl.uniform_loc(g_pbr_prog, "uTime")
+  g_u_mat_mode = gl.uniform_loc(g_pbr_prog, "uMatMode")
+  g_u_mood = gl.uniform_loc(g_pbr_prog, "uMood")
+  g_u_lpos0 = gl.uniform_loc(g_pbr_prog, "uLightPos0")
+  g_u_lcol0 = gl.uniform_loc(g_pbr_prog, "uLightCol0")
+  g_u_lpos1 = gl.uniform_loc(g_pbr_prog, "uLightPos1")
+  g_u_lcol1 = gl.uniform_loc(g_pbr_prog, "uLightCol1")
+  g_u_sky_mood = gl.uniform_loc(g_sky_prog, "uMood")
+  g_u_sky_time = gl.uniform_loc(g_sky_prog, "uTime")
+
+  msky = build_sky_quad()
+  g_sky_id = msky.id
+  g_sky_cnt = msky.index_count
+
+  mfl = build_floor_quad(18.0)
+  g_floor_id = mfl.id
+  g_floor_cnt = mfl.index_count
+
+  moct = build_prism(8, 2.35, 1.35)
+  g_oct_id = moct.id
+  g_oct_cnt = moct.index_count
+
+  mdrm = build_prism(32, 1.28, 0.92)
+  g_drum_id = mdrm.id
+  g_drum_cnt = mdrm.index_count
+
+  mdom = build_sphere_or_dome(20, 32, 1.30, true)
+  g_dome_id = mdom.id
+  g_dome_cnt = mdom.index_count
+
+  morb = build_sphere_or_dome(12, 18, 0.16, false)
+  g_orb_id = morb.id
+  g_orb_cnt = morb.index_count
+
+  print "Quds WebAssembly + WebGL 2.0 3D engine initialized!"
+  return 1 to i32
+
+@export("quds_drag")
+public quds_drag(dx: f32, dy: f32) -> void:
+  g_cam_yaw = g_cam_yaw - (dx to double) * 0.0065
+  g_cam_pitch = g_cam_pitch + (dy to double) * 0.0045
+  if g_cam_pitch < 0.10:
+    g_cam_pitch = 0.10
+  if g_cam_pitch > 1.15:
+    g_cam_pitch = 1.15
+
+@export("quds_set_mood")
+public quds_set_mood(mood: i32) -> void:
+  g_mood = mood
+
+@export("quds_set_spin")
+public quds_set_spin(enabled: i32) -> void:
+  g_auto_spin = enabled
+
+@export("quds_frame")
+public quds_frame(dt_f: f32, elapsed_f: f32, w: i32, h: i32) -> void:
+  dt = dt_f to double
+  elapsed = elapsed_f to double
+  if g_auto_spin != (0 to i32):
+    g_cam_yaw = g_cam_yaw + dt * 0.34
+
+  wi = if w > (0 to i32): w to int else: 960
+  hi = if h > (0 to i32): h to int else: 600
+  aspect = (wi to double) / (hi to double)
+
+  gl.viewport(0, 0, wi, hi)
+  gl.clear_color(0.05, 0.07, 0.12, 1.0)
+  gl.clear(gl.GL_COLOR_BUFFER_BIT | gl.GL_DEPTH_BUFFER_BIT)
+
+  # 1. Sky pass
+  gl.disable(gl.GL_CULL_FACE)
+  gl.depth_mask(false)
+  gl.use_program(g_sky_prog)
+  gl.uniform_1i(g_u_sky_mood, g_mood to int)
+  gl.uniform_1f(g_u_sky_time, elapsed)
+  gl.draw_mesh(gl.WebMesh(id: g_sky_id, index_count: g_sky_cnt))
+  gl.depth_mask(true)
+  gl.enable(gl.GL_CULL_FACE)
+
+  # 2. Orbit camera
+  cam_dist = if aspect < 0.9: 12.2 else: 8.2
+  cp = m.math_cos(g_cam_pitch)
+  sp = m.math_sin(g_cam_pitch)
+  cam_x = m.math_sin(g_cam_yaw) * cp * cam_dist
+  cam_y = 1.65 + sp * cam_dist
+  cam_z = m.math_cos(g_cam_yaw) * cp * cam_dist
+  var view = m3.mat4_look_at(m3.vec3(cam_x, cam_y, cam_z), m3.vec3(0.0, 1.95, 0.0), m3.vec3(0.0, 1.0, 0.0))
+  var proj = m3.mat4_perspective(46.0, aspect, 0.1, 80.0)
+
+  # Orbiting golden & cyan lights
+  la0 = elapsed * 0.85
+  lx0 = m.math_cos(la0) * 3.8
+  ly0 = 2.6 + m.math_sin(elapsed * 1.6) * 0.45
+  lz0 = m.math_sin(la0) * 3.8
+  la1 = -elapsed * 0.62 + 2.2
+  lx1 = m.math_cos(la1) * 4.2
+  ly1 = 3.1 + m.math_cos(elapsed * 1.3) * 0.40
+  lz1 = m.math_sin(la1) * 4.2
+
+  gl.use_program(g_pbr_prog)
+  unsafe:
+    gl.uniform_mat4(g_u_view, view.m.asPtr())
+    gl.uniform_mat4(g_u_proj, proj.m.asPtr())
+  gl.uniform_3f(g_u_cam, cam_x, cam_y, cam_z)
+  gl.uniform_1f(g_u_time, elapsed)
+  gl.uniform_1i(g_u_mood, g_mood to int)
+  gl.uniform_3f(g_u_lpos0, lx0, ly0, lz0)
+  gl.uniform_3f(g_u_lcol0, 11.0, 7.6, 2.8)
+  gl.uniform_3f(g_u_lpos1, lx1, ly1, lz1)
+  gl.uniform_3f(g_u_lcol1, 2.6, 7.4, 11.0)
+
+  draw_pbr_mesh(g_floor_id, g_floor_cnt, m3.mat4_identity(), 0.85, 0.80, 0.72, 0.05, 0.30, 1)
+  draw_pbr_mesh(g_oct_id, g_oct_cnt, m3.mat4_scale(1.22, 0.24, 1.22), 0.86, 0.80, 0.69, 0.04, 0.55, 0)
+  draw_pbr_mesh(g_oct_id, g_oct_cnt, m3.mat4_translate(0.0, 0.32, 0.0), 0.85, 0.78, 0.66, 0.08, 0.45, 2)
+  draw_pbr_mesh(g_drum_id, g_drum_cnt, m3.mat4_translate(0.0, 1.65, 0.0), 0.84, 0.76, 0.62, 0.12, 0.35, 2)
+  draw_pbr_mesh(g_dome_id, g_dome_cnt, m3.mat4_translate(0.0, 2.52, 0.0), 1.0, 0.78, 0.24, 0.96, 0.18, 0)
+  draw_pbr_mesh(g_drum_id, g_drum_cnt, m3.mat4_mul(m3.mat4_translate(0.0, 3.92, 0.0), m3.mat4_scale(0.05, 0.75, 0.05)), 1.0, 0.82, 0.28, 0.98, 0.14, 0)
+  draw_pbr_mesh(g_orb_id, g_orb_cnt, m3.mat4_mul(m3.mat4_translate(0.0, 4.65, 0.0), m3.mat4_scale(0.85, 0.85, 0.85)), 1.0, 0.84, 0.30, 0.98, 0.12, 0)
+
+  for i in 0..<4:
+    ang = (i to double) * (PI * 0.5) + (PI * 0.25)
+    px = m.math_cos(ang) * 3.1
+    pz = m.math_sin(ang) * 3.1
+    draw_pbr_mesh(g_drum_id, g_drum_cnt, m3.mat4_mul(m3.mat4_translate(px, 0.0, pz), m3.mat4_scale(0.14, 1.65, 0.14)), 0.88, 0.83, 0.74, 0.05, 0.42, 0)
+    draw_pbr_mesh(g_orb_id, g_orb_cnt, m3.mat4_mul(m3.mat4_translate(px, 1.62, pz), m3.mat4_scale(0.95, 0.95, 0.95)), 0.98, 0.78, 0.26, 0.94, 0.18, 0)
+
+  draw_pbr_mesh(g_orb_id, g_orb_cnt, m3.mat4_translate(lx0, ly0, lz0), 1.0, 0.78, 0.32, 0.0, 0.2, 3)
+  draw_pbr_mesh(g_orb_id, g_orb_cnt, m3.mat4_translate(lx1, ly1, lz1), 0.35, 0.82, 1.0, 0.0, 0.2, 3)

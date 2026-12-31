@@ -1,0 +1,10 @@
+[package]
+name = "quds_wasm_demo"
+version = "0.1.0"
+entry = "src/main.quds"
+
+[build]
+opt = "release"
+
+[target.wasm.dependencies]
+quds_wasm = { path = "../../packages/quds_wasm" }

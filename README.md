@@ -41,9 +41,15 @@
 |---|---|---|
 | [`mobile/quds_android_demo`](mobile/quds_android_demo) | **قدس أندرويد ثلاثي الأبعاد (Quds 3D APK)** — تطبيق أندرويد أصيل **100% بلغة قدس الخالصة** (`NativeActivity` + `EGL 1.4` + `OpenGL ES 3.0` PBR + لمس `ALooper` + صفر ملفات `.c`/`.h` + `hasCode="false"` بلا أي `.dex`)؛ يضم مكتبتي `arm64-v8a` و `x86_64` بمحاذاة `16 KB` وتوقيع `APK v2/v3` | **98 KB** (`arm64-v8a`) / **99 KB** (`x86_64`) / **237 KB** (`APK` موقّع) |
 
+### 🌍 تطبيقات الويب (`web/`)
+| التطبيق | الوصف | الحجم التنفيذي |
+|---|---|---|
+| [`web/quds_wasm_demo`](web/quds_wasm_demo) | **قدس ويب ثلاثي الأبعاد (WebAssembly + WebGL 2.0)** — نفس المشهد وتظليلات `GLSL ES 3.00` المشتركة مع Android مُترجمة بـ `quds build --target wasm32 --release` إلى ملف `.wasm` واحد بدون أي SDK ضخم مع استهلاك ذاكرة `256 KB` فقط | **25.7 KB** (`quds_wasm_demo.wasm`) |
+
 ### 📦 الحزم المشتركة (`packages/`)
 | الحزمة | الوصف |
 |---|---|
+| [`packages/quds_wasm`](packages/quds_wasm) | **حزمة الويب و WebGL 2.0 لـ WebAssembly (100% قدس خالصة — 0 ملف `.c`/`.h`)** — ربط مباشر لاستيرادات WebGL 2.0 (`env.wgl_*`) بواجهة مطابقة لـ `quds_android/gles3` |
 | [`packages/quds_android`](packages/quds_android) | **حزمة أندرويد الأصلية (100% قدس خالصة — 0 ملف `.c`/`.h`)** — ربط مباشر لـ `ANativeActivity` و `EGL 1.4` و `OpenGL ES 3.0` و `ALooper`/`AInputQueue` (اللمس) و `liblog` (`logcat`) وخيط رسم مستقل `pthread` |
 | [`packages/quds_3d`](packages/quds_3d) | **محرك ثلاثي الأبعاد OpenGL 3.3 Core PBR (100% قدس خالصة — 0 ملف `.c`/`.h`)** — رياضيات 3D (`Vec3`/`Mat4`)، مولّد مجسمات إجرائي، جدول دوال GPU محمّل ديناميكياً (`static var CFn`)، وتظليل GLSL مدمج عبر `embed_text` |
 | [`packages/quds_3d_linux`](packages/quds_3d_linux) و [`packages/quds_3d_windows`](packages/quds_3d_windows) | **مزوّدا سياق OpenGL الأصيلان لـ Linux (X11+GLX) و Windows (Win32+WGL)** — 100% قدس خالصة تحمّل `libGL.so.1` و `opengl32.dll` وقت التشغيل عبر `std/dynlib` بدون ربط ثابت بـ `-lGL` أو `-lopengl32` |

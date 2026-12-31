@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Quds WebAssembly + WebGL 2.0 — 3D PBR</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: #0a1020; color: #eef3ff;
+    font-family: system-ui, -apple-system, "Segoe UI", Tahoma, sans-serif;
+    overflow: hidden; height: 100vh; display: flex; flex-direction: column;
+  }
+  header {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 10px 18px; background: rgba(12, 20, 38, 0.88);
+    border-bottom: 1px solid rgba(245, 196, 67, 0.25); z-index: 10;
+    backdrop-filter: blur(8px); flex-wrap: wrap; gap: 10px;
+  }
+  .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 16px; }
+  .badge {
+    background: rgba(245, 196, 67, 0.16); color: #f5c443;
+    border: 1px solid rgba(245, 196, 67, 0.45);
+    padding: 2px 9px; border-radius: 999px; font-size: 12px; font-weight: 600;
+  }
+  .controls { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  button {
+    background: #172442; color: #e6eeff; border: 1px solid rgba(255,255,255,0.14);
+    padding: 6px 12px; border-radius: 8px; cursor: pointer; font-size: 13px; font-weight: 600;
+    transition: all 0.15s ease;
+  }
+  button:hover { background: #22345e; border-color: rgba(245,196,67,0.5); }
+  button.active { background: #d99f26; color: #0a1020; border-color: #f5c443; }
+  .stats { font-size: 12px; color: #9db4dc; display: flex; gap: 12px; align-items: center; direction: ltr; }
+  #stage { position: relative; flex: 1; width: 100%; }
+  canvas { width: 100%; height: 100%; display: block; cursor: grab; touch-action: none; }
+  canvas:active { cursor: grabbing; }
+  .hint {
+    position: absolute; bottom: 14px; right: 16px;
+    background: rgba(10, 16, 32, 0.72); border: 1px solid rgba(255,255,255,0.12);
+    padding: 6px 12px; border-radius: 8px; font-size: 12px; color: #c7d6f2;
+    pointer-events: none;
+  }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <span>قبة القدس ثلاثية الأبعاد</span>
+    <span class="badge">Quds WebAssembly + WebGL 2.0</span>
+  </div>
+  <div class="controls">
+    <button id="btn-sunset" class="active" onclick="setMood(0)">الغروب الذهبي</button>
+    <button id="btn-night" onclick="setMood(1)">ليل الفوانيس</button>
+    <button id="btn-noon" onclick="setMood(2)">النهار المشمس</button>
+  </div>
+  <div class="stats">
+    <span id="st-size">Wasm: ...</span>
+    <span id="st-fps">FPS: --</span>
+    <span id="st-mem">RAM: --</span>
+  </div>
+</header>
+<div id="stage">
+  <canvas id="glcanvas"></canvas>
+  <div class="hint">اسحب لتدوير المجسم 360° — كل الرياضيات وتوليد المجسمات مكتوبة 100% بلغة قدس</div>
+</div>
+<script>
+const canvas = document.getElementById('glcanvas');
+const gl = canvas.getContext('webgl2', { antialias: true, alpha: false });
+const dec = new TextDecoder('utf-8');
+let wasmMem = null, exportsApi = null;
+const programs = [null], uniforms = [null], meshes = [null];
+let logBuf = '';
+
+function readStr(ptr, len) {
+  return dec.decode(new Uint8Array(wasmMem.buffer, ptr, len));
+}
+
+function compileShader(type, src) {
+  const sh = gl.createShader(type);
+  gl.shaderSource(sh, src);
+  gl.compileShader(sh);
+  if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
+    console.error('Shader error:', gl.getShaderInfoLog(sh));
+    return null;
+  }
+  return sh;
+}
+
+const env = {
+  quds_wasm_write(ptr, len) {
+    logBuf += readStr(ptr, len);
+    if (logBuf.includes('\n')) {
+      console.log('[Quds Wasm]', logBuf.trim());
+      logBuf = '';
+    }
+  },
+  wgl_viewport(x, y, w, h) { gl.viewport(x, y, w, h); },
+  wgl_clear_color(r, g, b, a) { gl.clearColor(r, g, b, a); },
+  wgl_clear(mask) { gl.clear(mask); },
+  wgl_enable(cap) { gl.enable(cap); },
+  wgl_disable(cap) { gl.disable(cap); },
+  wgl_depth_func(f) { gl.depthFunc(f); },
+  wgl_depth_mask(flag) { gl.depthMask(flag !== 0); },
+  wgl_cull_face(mode) { gl.cullFace(mode); },
+  wgl_create_program(vp, vl, fp, fl) {
+    const vs = compileShader(gl.VERTEX_SHADER, readStr(vp, vl));
+    const fs = compileShader(gl.FRAGMENT_SHADER, readStr(fp, fl));
+    const p = gl.createProgram();
+    gl.attachShader(p, vs); gl.attachShader(p, fs); gl.linkProgram(p);
+    programs.push(p);
+    return programs.length - 1;
+  },
+  wgl_use_program(id) { gl.useProgram(programs[id]); },
+  wgl_uniform_loc(pid, np, nl) {
+    const loc = gl.getUniformLocation(programs[pid], readStr(np, nl));
+    if (!loc) return -1;
+    uniforms.push(loc);
+    return uniforms.length - 1;
+  },
+  wgl_uniform_1i(lid, v) { gl.uniform1i(uniforms[lid], v); },
+  wgl_uniform_1f(lid, v) { gl.uniform1f(uniforms[lid], v); },
+  wgl_uniform_3f(lid, x, y, z) { gl.uniform3f(uniforms[lid], x, y, z); },
+  wgl_uniform_mat4(lid, ptr) {
+    const mat = new Float32Array(wasmMem.buffer, ptr, 16);
+    gl.uniformMatrix4fv(uniforms[lid], false, mat);
+  },
+  wgl_upload_mesh(vptr, vfloats, iptr, icnt) {
+    const vao = gl.createVertexArray();
+    gl.bindVertexArray(vao);
+    const vbo = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(wasmMem.buffer, vptr, vfloats), gl.STATIC_DRAW);
+    const ebo = gl.createBuffer();
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ebo);
+    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint32Array(wasmMem.buffer, iptr, icnt), gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 32, 0);
+    gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 32, 12);
+    gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 2, gl.FLOAT, false, 32, 24);
+    gl.bindVertexArray(null);
+    meshes.push(vao);
+    return meshes.length - 1;
+  },
+  wgl_draw_mesh(id, cnt) {
+    gl.bindVertexArray(meshes[id]);
+    gl.drawElements(gl.TRIANGLES, cnt, gl.UNSIGNED_INT, 0);
+    gl.bindVertexArray(null);
+  }
+};
+
+function setMood(m) {
+  if (!exportsApi) return;
+  exportsApi.quds_set_mood(m);
+  ['btn-sunset', 'btn-night', 'btn-noon'].forEach((id, idx) => {
+    document.getElementById(id).classList.toggle('active', idx === m);
+  });
+}
+window.setMood = setMood;
+
+function resize() {
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  canvas.width = Math.max(1, Math.floor(canvas.clientWidth * dpr));
+  canvas.height = Math.max(1, Math.floor(canvas.clientHeight * dpr));
+}
+window.addEventListener('resize', resize);
+
+let dragging = false, lx = 0, ly = 0;
+canvas.addEventListener('pointerdown', (e) => {
+  dragging = true; lx = e.clientX; ly = e.clientY;
+  canvas.setPointerCapture(e.pointerId);
+  if (exportsApi) exportsApi.quds_set_spin(0);
+});
+canvas.addEventListener('pointermove', (e) => {
+  if (!dragging || !exportsApi) return;
+  exportsApi.quds_drag(e.clientX - lx, e.clientY - ly);
+  lx = e.clientX; ly = e.clientY;
+});
+canvas.addEventListener('pointerup', () => {
+  dragging = false;
+  if (exportsApi) exportsApi.quds_set_spin(1);
+});
+
+async function boot() {
+  resize();
+  const bytes = window.__QUDS_WASM_B64__
+    ? Uint8Array.from(atob(window.__QUDS_WASM_B64__), c => c.charCodeAt(0))
+    : new Uint8Array(await (await fetch('quds_wasm_demo.wasm')).arrayBuffer());
+  document.getElementById('st-size').textContent = `Wasm: ${(bytes.byteLength / 1024).toFixed(1)} KB`;
+  const { instance } = await WebAssembly.instantiate(bytes, { env });
+  exportsApi = instance.exports;
+  wasmMem = exportsApi.memory;
+  exportsApi.quds_init(canvas.width, canvas.height);
+
+  let t0 = performance.now(), prev = t0, frames = 0, fpsT = t0;
+  function tick(now) {
+    const dt = Math.min(0.05, Math.max(0.001, (now - prev) / 1000));
+    prev = now;
+    exportsApi.quds_frame(dt, (now - t0) / 1000, canvas.width, canvas.height);
+    frames++;
+    if (now - fpsT >= 400) {
+      document.getElementById('st-fps').textContent = `FPS: ${Math.round(frames * 1000 / (now - fpsT))}`;
+      document.getElementById('st-mem').textContent = `RAM: ${(wasmMem.buffer.byteLength / 1024).toFixed(0)} KB`;
+      frames = 0; fpsT = now;
+    }
+    requestAnimationFrame(tick);
+  }
+  requestAnimationFrame(tick);
+}
+boot();
+</script>
+</body>
+</html>
