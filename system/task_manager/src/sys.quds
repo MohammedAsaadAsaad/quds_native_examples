@@ -1,45 +1,12 @@
-# Quds Task Manager — Safe OS Telemetry & Surface Bridge
-# Wraps the minimal native window & OS telemetry layer with Quds value types and formatters.
+# Quds Task Manager — Safe OS Telemetry & Unified `quds_gfx` Surface Bridge
+# Windowing, anti-aliased SDF graphics, and host TrueType typography are provided by
+# `quds_gfx_linux` (Linux Adwaita/FreeType2) and `quds_gfx_windows` (Windows 11 Fluent/Win32).
+
+use quds_gfx as gfx
 
 extern "C" header "tm_platform.h":
-  tm_init(title: String, width: int, height: int) -> bool
-  tm_shutdown() -> void
-  tm_is_running() -> bool
-  tm_poll_events() -> void
-  tm_present() -> void
-  tm_sleep_ms(ms: int) -> void
+  tm_telemetry_init() -> void
   tm_mark_first_frame() -> void
-  tm_save_bmp(path: String) -> bool
-
-  tm_width() -> int
-  tm_height() -> int
-  tm_mouse_x() -> int
-  tm_mouse_y() -> int
-  tm_mouse_down() -> bool
-  tm_mouse_clicked() -> bool
-  tm_mouse_right_clicked() -> bool
-  tm_wheel_delta() -> int
-  tm_poll_key() -> int
-  tm_has_input_event() -> bool
-  tm_platform_name() -> String
-
-  tm_clear(rgb: int) -> void
-  tm_px(x: int, y: int, rgb: int) -> void
-  tm_rect(x: int, y: int, w: int, h: int, rgb: int) -> void
-  tm_rect_a(x: int, y: int, w: int, h: int, rgb: int, alpha: int) -> void
-  tm_rect_outline(x: int, y: int, w: int, h: int, rgb: int) -> void
-  tm_rrect(x: int, y: int, w: int, h: int, r: int, rgb: int) -> void
-  tm_rrect_a(x: int, y: int, w: int, h: int, r: int, rgb: int, alpha: int) -> void
-  tm_rrect_outline(x: int, y: int, w: int, h: int, r: int, rgb: int) -> void
-  tm_line(x0: int, y0: int, x1: int, y1: int, rgb: int, thickness: int) -> void
-  tm_vline_grad(x: int, y0: int, y1: int, rgb: int, alpha_top: int, alpha_bot: int) -> void
-  tm_circle_a(cx: int, cy: int, r: int, rgb: int, alpha: int) -> void
-  tm_clip_set(x: int, y: int, w: int, h: int) -> void
-  tm_clip_reset() -> void
-
-  tm_text(x: int, y: int, text: String, rgb: int, scale: int) -> void
-  tm_text_bold(x: int, y: int, text: String, rgb: int, scale: int) -> void
-  tm_text_width(text: String, scale: int) -> int
 
   tm_refresh() -> void
   tm_cpu_total_tenths() -> int
@@ -130,148 +97,137 @@ public value class UserAgg:
   threads: int
 
 # =========================================================================
-# Safe Wrappers
+# Unified `quds_gfx` Window, Input, Anti-Aliased Canvas & TrueType Wrappers
 # =========================================================================
 
 public win_init(title: String, w: int, h: int) -> bool:
-  var ok = false
   unsafe:
-    ok = tm_init(title, w, h)
-  return ok
+    tm_telemetry_init()
+  return gfx.init_window(title, w, h)
 
 public win_shutdown() -> void:
-  unsafe:
-    tm_shutdown()
+  gfx.shutdown()
 
 public win_running() -> bool:
-  var r = false
-  unsafe:
-    r = tm_is_running()
-  return r
+  return gfx.is_running()
 
 public win_poll() -> void:
-  unsafe:
-    tm_poll_events()
+  gfx.poll_events()
 
 public win_present() -> void:
+  gfx.present()
   unsafe:
-    tm_present()
+    tm_mark_first_frame()
 
 public win_sleep(ms: int) -> void:
-  unsafe:
-    tm_sleep_ms(ms)
+  gfx.sleep_ms(ms)
 
 public win_save_bmp(path: String) -> bool:
-  var ok = false
-  unsafe:
-    ok = tm_save_bmp(path)
-  return ok
+  return gfx.save_bmp(path)
 
 public mouse_x() -> int:
-  var v = 0
-  unsafe:
-    v = tm_mouse_x()
-  return v
+  return gfx.mouse_x()
 
 public mouse_y() -> int:
-  var v = 0
-  unsafe:
-    v = tm_mouse_y()
-  return v
+  return gfx.mouse_y()
 
 public mouse_clicked() -> bool:
-  var v = false
-  unsafe:
-    v = tm_mouse_clicked()
-  return v
+  return gfx.mouse_clicked()
 
 public wheel_delta() -> int:
-  var v = 0
-  unsafe:
-    v = tm_wheel_delta()
-  return v
+  return gfx.wheel_delta()
 
 public poll_key() -> int:
-  var v = 0
-  unsafe:
-    v = tm_poll_key()
-  return v
+  return gfx.poll_key()
 
 public has_input() -> bool:
-  var v = false
-  unsafe:
-    v = tm_has_input_event()
-  return v
+  return gfx.has_input_event()
 
 public platform_name() -> String:
-  var s = ""
-  unsafe:
-    s = tm_platform_name()
-  return s
+  return gfx.platform_name()
 
-# --- 2D Canvas Primitives ---
+public style_name() -> String:
+  return gfx.style_name()
+
+public font_name() -> String:
+  return gfx.font_name()
+
+public window_header(title: String, subtitle: String, mx: int, my: int, clicked: bool) -> int:
+  return gfx.window_header(title, subtitle, mx, my, clicked)
+
+public search_box(x: int, y: int, w: int, h: int, val: String, placeholder: String, focused: bool, mx: int, my: int, clicked: bool) -> bool:
+  return gfx.search_box(x, y, w, h, val, placeholder, focused, mx, my, clicked)
+
+public shadow_rrect(x: int, y: int, w: int, h: int, r: int, spread: int, alpha: int) -> void:
+  gfx.shadow_rrect(x, y, w, h, r, spread, alpha)
+
+public host_col_bg() -> int:
+  return gfx.col_bg()
+
+public host_col_sidebar() -> int:
+  return gfx.col_sidebar()
+
+public host_col_surface() -> int:
+  return gfx.col_surface()
+
+public host_col_border() -> int:
+  return gfx.col_border()
+
+public host_col_accent() -> int:
+  return gfx.col_accent()
+
+# --- Anti-Aliased 2D Canvas Primitives ---
 
 public clear(rgb: int) -> void:
-  unsafe:
-    tm_clear(rgb)
+  gfx.clear(rgb)
 
 public rect(x: int, y: int, w: int, h: int, rgb: int) -> void:
-  unsafe:
-    tm_rect(x, y, w, h, rgb)
+  gfx.rect(x, y, w, h, rgb)
 
 public rect_a(x: int, y: int, w: int, h: int, rgb: int, alpha: int) -> void:
-  unsafe:
-    tm_rect_a(x, y, w, h, rgb, alpha)
+  gfx.rect_a(x, y, w, h, rgb, alpha)
 
 public rect_outline(x: int, y: int, w: int, h: int, rgb: int) -> void:
-  unsafe:
-    tm_rect_outline(x, y, w, h, rgb)
+  gfx.rect_outline(x, y, w, h, rgb)
 
 public rrect(x: int, y: int, w: int, h: int, r: int, rgb: int) -> void:
-  unsafe:
-    tm_rrect(x, y, w, h, r, rgb)
+  gfx.rrect(x, y, w, h, r, rgb)
 
 public rrect_a(x: int, y: int, w: int, h: int, r: int, rgb: int, alpha: int) -> void:
-  unsafe:
-    tm_rrect_a(x, y, w, h, r, rgb, alpha)
+  gfx.rrect_a(x, y, w, h, r, rgb, alpha)
 
 public rrect_outline(x: int, y: int, w: int, h: int, r: int, rgb: int) -> void:
-  unsafe:
-    tm_rrect_outline(x, y, w, h, r, rgb)
+  gfx.rrect_outline(x, y, w, h, r, rgb)
 
 public line(x0: int, y0: int, x1: int, y1: int, rgb: int, thickness: int) -> void:
-  unsafe:
-    tm_line(x0, y0, x1, y1, rgb, thickness)
+  gfx.line(x0, y0, x1, y1, rgb, thickness)
 
 public vline_grad(x: int, y0: int, y1: int, rgb: int, a_top: int, a_bot: int) -> void:
-  unsafe:
-    tm_vline_grad(x, y0, y1, rgb, a_top, a_bot)
+  gfx.area_column(x, y0, y1, rgb, a_top, a_bot)
 
 public circle_a(cx: int, cy: int, r: int, rgb: int, alpha: int) -> void:
-  unsafe:
-    tm_circle_a(cx, cy, r, rgb, alpha)
+  gfx.circle_a(cx, cy, r, rgb, alpha)
 
 public clip_set(x: int, y: int, w: int, h: int) -> void:
-  unsafe:
-    tm_clip_set(x, y, w, h)
+  gfx.clip_set(x, y, w, h)
 
 public clip_reset() -> void:
-  unsafe:
-    tm_clip_reset()
+  gfx.clip_reset()
+
+tm_scale_px(scale: int) -> int:
+  if scale <= 0: return 11
+  if scale == 1: return 13
+  if scale == 2: return 20
+  return 26
 
 public text(x: int, y: int, s: String, rgb: int, scale: int) -> void:
-  unsafe:
-    tm_text(x, y, s, rgb, scale)
+  gfx.text_px(x, y, s, rgb, tm_scale_px(scale))
 
 public text_bold(x: int, y: int, s: String, rgb: int, scale: int) -> void:
-  unsafe:
-    tm_text_bold(x, y, s, rgb, scale)
+  gfx.text_bold_px(x, y, s, rgb, tm_scale_px(scale))
 
 public text_width(s: String, scale: int) -> int:
-  var w = 0
-  unsafe:
-    w = tm_text_width(s, scale)
-  return w
+  return gfx.text_width_px(s, tm_scale_px(scale))
 
 # --- OS Telemetry ---
 

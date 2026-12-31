@@ -1,0 +1,416 @@
+# Quds Notepad — Native Host-Styled Multi-Tab Text Editor
+# Uses the unified `quds_gfx` API backed by `quds_gfx_linux` (Adwaita/FreeType2)
+# on Linux and `quds_gfx_windows` (Windows 11 Fluent/Win32) on Windows.
+
+use quds_gfx as gfx
+use std/env as env
+use std/fs as fs
+
+class NoteDoc:
+  var title: String
+  var path: String
+  var lines: List<String>
+  var cur_line: int = 0
+  var cur_col: int = 0
+  var scroll_y: int = 0
+  var dirty: bool = false
+
+make_default_docs() -> List<NoteDoc>:
+  var docs: List<NoteDoc> = []
+
+  var l0: List<String> = [
+    "# مرحباً بك في مفكرة قدس — Quds Notepad",
+    "",
+    "تطبيق مفكرة أصيل مبني بالكامل بلغة قدس على الحزمتين الرسوميتين:",
+    "  • Linux  : quds_gfx_linux   (X11 + FreeType2 + GNOME Adwaita)",
+    "  • Windows: quds_gfx_windows (Win32 + DWM + Windows 11 Fluent)",
+    "",
+    "المزايا المدمجة في هذا المحرر:",
+    "  1. خطوط TrueType من النظام المستضيف مع دعم العربية والتشكيل والاتجاه.",
+    "  2. رسومات مصقولة بحواف ناعمة (Anti-Aliased SDF) وظلال وتدرجات.",
+    "  3. تبويبات متعددة، بحث فوري (Ctrl+F)، تكبير/تصغير، ونسخ ولصق عبر الحافظة.",
+    "  4. تبديل فوري بين الوضع الداكن والفاتح بنفس جودة تطبيقات النظام.",
+    "",
+    "ملاحظة سريعة:",
+    "  اكتب هنا مباشرة بالعربية أو الإنجليزية، أو اضغط Ctrl+S للحفظ.",
+    "  جميع الشيفرات مشتركة 100% بين لينكس وويندوز بدون أي تعديل!"
+  ]
+  d0 = NoteDoc("ملاحظات_قدس.txt", "notes_quds.txt", l0, 6, 18, 0, true)
+  docs.add(d0)
+
+  var l1: List<String> = [
+    "# Quds Native — Hello World Example",
+    "use quds_gfx as gfx",
+    "",
+    "main():",
+    "  gfx.init_window(\"Quds App\", 1024, 680)",
+    "  while gfx.is_running():",
+    "    gfx.poll_events()",
+    "    gfx.clear(gfx.col_bg())",
+    "    gfx.present()"
+  ]
+  docs.add(NoteDoc("example.quds", "example.quds", l1))
+
+  var l2: List<String> = [
+    "Release Checklist",
+    "-----------------",
+    "[x] Unified quds_gfx API for Linux & Windows",
+    "[x] Anti-aliased SDF rounded rectangles & drop shadows",
+    "[x] Host TrueType fonts + Arabic contextual shaping",
+    "[x] Notepad, Task Manager & Quds GUI Studio migrated"
+  ]
+  docs.add(NoteDoc("Checklist.md", "checklist.md", l2))
+
+  return docs
+
+doc_total_chars(doc: NoteDoc) -> int:
+  var total = 0
+  for i in 0..<doc.lines.length:
+    total += doc.lines[i].charLength
+  return total
+
+doc_insert_text(doc: NoteDoc, txt: String) -> void:
+  if doc.lines.length == 0:
+    doc.lines.add("")
+  if doc.cur_line >= doc.lines.length:
+    doc.cur_line = doc.lines.length - 1
+  ln = doc.lines[doc.cur_line]
+  n = ln.charLength
+  if doc.cur_col > n:
+    doc.cur_col = n
+  before = ln.charSlice(0, doc.cur_col)
+  after = ln.charSlice(doc.cur_col, n)
+  doc.lines[doc.cur_line] = before + txt + after
+  doc.cur_col = doc.cur_col + txt.charLength
+  doc.dirty = true
+
+doc_backspace(doc: NoteDoc) -> void:
+  if doc.lines.length == 0:
+    return
+  if doc.cur_col > 0:
+    ln = doc.lines[doc.cur_line]
+    n = ln.charLength
+    doc.lines[doc.cur_line] = ln.charSlice(0, doc.cur_col - 1) + ln.charSlice(doc.cur_col, n)
+    doc.cur_col = doc.cur_col - 1
+    doc.dirty = true
+  else if doc.cur_line > 0:
+    prev = doc.lines[doc.cur_line - 1]
+    curr = doc.lines[doc.cur_line]
+    doc.cur_col = prev.charLength
+    doc.lines[doc.cur_line - 1] = prev + curr
+    doc.lines.removeAt(doc.cur_line)
+    doc.cur_line = doc.cur_line - 1
+    doc.dirty = true
+
+doc_enter(doc: NoteDoc) -> void:
+  if doc.lines.length == 0:
+    doc.lines.add("")
+  ln = doc.lines[doc.cur_line]
+  n = ln.charLength
+  if doc.cur_col > n:
+    doc.cur_col = n
+  left = ln.charSlice(0, doc.cur_col)
+  right = ln.charSlice(doc.cur_col, n)
+  doc.lines[doc.cur_line] = left
+  doc.lines.insert(doc.cur_line + 1, right)
+  doc.cur_line = doc.cur_line + 1
+  doc.cur_col = 0
+  doc.dirty = true
+
+doc_save(doc: NoteDoc) -> bool:
+  var content = ""
+  for i in 0..<doc.lines.length:
+    if i > 0:
+      content = content + "\n"
+    content = content + doc.lines[i]
+  res = fs.write_text(doc.path, content)
+  if res.isOk:
+    doc.dirty = false
+    return true
+  return false
+
+main():
+  var demo_shot = ""
+  var start_light = false
+  var ai = 1
+  argc = env.arg_count()
+  while ai < argc:
+    a = env.arg(ai)
+    if a == "--demo-shot" and ai + 1 < argc:
+      demo_shot = env.arg(ai + 1)
+      ai = ai + 2
+    else if a == "--light":
+      start_light = true
+      ai = ai + 1
+    else:
+      ai = ai + 1
+
+  if not gfx.init_window("Quds Notepad", 1120, 720):
+    panic "Failed to initialize Quds Notepad window"
+
+  gfx.set_dark_theme(not start_light)
+
+  var docs = make_default_docs()
+  var active_tab = 0
+  var show_line_nums = true
+  var word_wrap = true
+  var show_find = true
+  var find_focused = false
+  var find_query = "قدس"
+  var font_px = 15
+  var status_flash = "Ready"
+  var frame = 0
+
+  while gfx.is_running():
+    gfx.poll_events()
+
+    mx = gfx.mouse_x()
+    my = gfx.mouse_y()
+    clicked = gfx.mouse_clicked()
+    wheel = gfx.wheel_delta()
+    var doc = docs[active_tab]
+
+    # Keyboard & UTF-8 text input
+    var k = gfx.poll_key()
+    while k != 0:
+      if k == gfx.KEY_ESC:
+        if show_find:
+          show_find = false
+          find_focused = false
+      else if k == gfx.KEY_CTRL_F:
+        show_find = not show_find
+        find_focused = show_find
+      else if k == gfx.KEY_CTRL_S:
+        if doc_save(doc):
+          status_flash = "Saved " + doc.path
+        else:
+          status_flash = "Save failed"
+      else if k == gfx.KEY_CTRL_T or k == gfx.KEY_CTRL_N:
+        var nl: List<String> = [""]
+        docs.add(NoteDoc("Untitled " + "{docs.length + 1}" + ".txt", "untitled.txt", nl))
+        active_tab = docs.length - 1
+        doc = docs[active_tab]
+        status_flash = "New tab created"
+      else if k == gfx.KEY_CTRL_C:
+        if doc.cur_line < doc.lines.length:
+          gfx.clipboard_set(doc.lines[doc.cur_line])
+          status_flash = "Line copied"
+      else if k == gfx.KEY_CTRL_V:
+        clip = gfx.clipboard_get()
+        if clip.byteLength > 0:
+          doc_insert_text(doc, clip)
+          status_flash = "Pasted"
+      else if k == gfx.KEY_CTRL_PLUS:
+        if font_px < 26: font_px = font_px + 1
+      else if k == gfx.KEY_CTRL_MINUS:
+        if font_px > 11: font_px = font_px - 1
+      else if find_focused:
+        if k == gfx.KEY_BACKSPACE and find_query.charLength > 0:
+          find_query = find_query.charSlice(0, find_query.charLength - 1)
+      else:
+        if k == gfx.KEY_BACKSPACE:
+          doc_backspace(doc)
+        else if k == gfx.KEY_ENTER:
+          doc_enter(doc)
+        else if k == gfx.KEY_TAB:
+          doc_insert_text(doc, "  ")
+        else if k == gfx.KEY_UP and doc.cur_line > 0:
+          doc.cur_line = doc.cur_line - 1
+          if doc.cur_col > doc.lines[doc.cur_line].charLength:
+            doc.cur_col = doc.lines[doc.cur_line].charLength
+        else if k == gfx.KEY_DOWN and doc.cur_line + 1 < doc.lines.length:
+          doc.cur_line = doc.cur_line + 1
+          if doc.cur_col > doc.lines[doc.cur_line].charLength:
+            doc.cur_col = doc.lines[doc.cur_line].charLength
+        else if k == gfx.KEY_LEFT and doc.cur_col > 0:
+          doc.cur_col = doc.cur_col - 1
+        else if k == gfx.KEY_RIGHT and doc.cur_col < doc.lines[doc.cur_line].charLength:
+          doc.cur_col = doc.cur_col + 1
+        else if k == gfx.KEY_HOME:
+          doc.cur_col = 0
+        else if k == gfx.KEY_END:
+          doc.cur_col = doc.lines[doc.cur_line].charLength
+      k = gfx.poll_key()
+
+    var txt = gfx.poll_text()
+    while txt.byteLength > 0:
+      if find_focused:
+        find_query = find_query + txt
+      else:
+        doc_insert_text(doc, txt)
+      txt = gfx.poll_text()
+
+    if wheel != 0:
+      doc.scroll_y = doc.scroll_y - wheel
+      if doc.scroll_y < 0: doc.scroll_y = 0
+      max_sc = if doc.lines.length > 8: doc.lines.length - 8 else: 0
+      if doc.scroll_y > max_sc: doc.scroll_y = max_sc
+
+    # ---- Render Frame ----
+    w = gfx.width()
+    h = gfx.height()
+    gfx.clear(gfx.col_bg())
+
+    # 1. Host-Native HeaderBar / TitleBar
+    hdr_act = gfx.window_header("Quds Notepad", doc.title + " — " + gfx.font_name(), mx, my, clicked)
+    if hdr_act == 2:
+      break
+
+    # 2. Tab Strip (y = 46..84)
+    tab_y = 46
+    gfx.rect(0, tab_y, w, 38, gfx.col_titlebar())
+    gfx.divider_h(0, tab_y + 37, w)
+    var tx = 12
+    for ti in 0..<docs.length:
+      d = docs[ti]
+      tw = 178
+      if gfx.tab_item(tx, tab_y + 5, tw, 31, d.title, ti == active_tab, d.dirty, mx, my, clicked):
+        active_tab = ti
+        doc = docs[active_tab]
+      tx = tx + tw + 6
+
+    if gfx.button(tx, tab_y + 7, 30, 26, "+", gfx.BTN_GHOST, mx, my, clicked):
+      var nl: List<String> = [""]
+      docs.add(NoteDoc("Untitled " + "{docs.length + 1}" + ".txt", "untitled.txt", nl))
+      active_tab = docs.length - 1
+      doc = docs[active_tab]
+
+    # 3. Menu & Action Toolbar (y = 84..122)
+    bar_y = 84
+    gfx.rect(0, bar_y, w, 38, gfx.col_surface_alt())
+    gfx.divider_h(0, bar_y + 37, w)
+
+    if gfx.menu_item(12, bar_y + 6, 46, 26, "File", false, mx, my, clicked):
+      doc_save(doc)
+      status_flash = "Saved " + doc.path
+    if gfx.menu_item(62, bar_y + 6, 46, 26, "Edit", false, mx, my, clicked):
+      status_flash = "Edit tools ready"
+    if gfx.menu_item(112, bar_y + 6, 50, 26, "View", false, mx, my, clicked):
+      show_line_nums = not show_line_nums
+    if gfx.menu_item(166, bar_y + 6, 62, 26, "Format", false, mx, my, clicked):
+      word_wrap = not word_wrap
+
+    gfx.divider_v(238, bar_y + 8, 22)
+
+    if gfx.button(248, bar_y + 6, 68, 26, "Save", gfx.BTN_PRIMARY, mx, my, clicked):
+      doc_save(doc)
+      status_flash = "Saved " + doc.path
+    if gfx.button(322, bar_y + 6, 66, 26, "Find", if show_find: gfx.BTN_PRIMARY else: gfx.BTN_SECONDARY, mx, my, clicked):
+      show_find = not show_find
+      find_focused = show_find
+    if gfx.button(394, bar_y + 6, 30, 26, "-", gfx.BTN_SECONDARY, mx, my, clicked):
+      if font_px > 11: font_px = font_px - 1
+    if gfx.button(428, bar_y + 6, 30, 26, "+", gfx.BTN_SECONDARY, mx, my, clicked):
+      if font_px < 26: font_px = font_px + 1
+
+    # Right side toggles in toolbar
+    if gfx.checkbox(w - 280, bar_y + 8, show_line_nums, "Line Numbers", mx, my, clicked):
+      show_line_nums = not show_line_nums
+    if gfx.checkbox(w - 134, bar_y + 8, word_wrap, "Word Wrap", mx, my, clicked):
+      word_wrap = not word_wrap
+
+    # 4. Main Editor Paper Card
+    ed_x = 14
+    ed_y = 132
+    ed_w = w - 28
+    ed_h = h - ed_y - 38
+
+    gfx.shadow_rrect(ed_x, ed_y, ed_w, ed_h, 8, 6, if gfx.is_dark_theme(): 36 else: 16)
+    gfx.rrect(ed_x, ed_y, ed_w, ed_h, 8, gfx.col_surface())
+    gfx.rrect_outline(ed_x, ed_y, ed_w, ed_h, 8, gfx.col_border())
+
+    # Optional Floating Find Pill Bar (top-right inside editor)
+    var match_count = 0
+    if show_find and find_query.byteLength > 0:
+      for li in 0..<doc.lines.length:
+        if doc.lines[li].contains(find_query):
+          match_count = match_count + 1
+
+    gutter_w = if show_line_nums: 54 else: 14
+    if show_line_nums:
+      gfx.rrect(ed_x + 1, ed_y + 1, gutter_w - 2, ed_h - 2, 7, gfx.col_surface_alt())
+      gfx.divider_v(ed_x + gutter_w, ed_y + 1, ed_h - 2)
+
+    line_h = font_px + 11
+    var vis_lines = (ed_h - 24) / line_h
+    if vis_lines < 1: vis_lines = 1
+
+    gfx.clip_set(ed_x + 2, ed_y + 6, ed_w - 18, ed_h - 12)
+    for row in 0..<vis_lines:
+      li = doc.scroll_y + row
+      if li >= doc.lines.length:
+        break
+      ly = ed_y + 12 + row * line_h
+      line_str = doc.lines[li]
+
+      # Active line subtle highlight
+      if li == doc.cur_line:
+        gfx.rect_a(ed_x + gutter_w + 1, ly - 3, ed_w - gutter_w - 18, line_h, gfx.col_accent(), if gfx.is_dark_theme(): 22 else: 18)
+
+      # Search match subtle highlight
+      if show_find and find_query.byteLength > 0 and line_str.contains(find_query):
+        gfx.rect_a(ed_x + gutter_w + 1, ly - 3, ed_w - gutter_w - 18, line_h, gfx.col_warn(), 32)
+
+      # Line number
+      if show_line_nums:
+        num_col = if li == doc.cur_line: gfx.col_accent() else: gfx.col_text_muted()
+        gfx.draw_text_right_px(ed_x + gutter_w - 10, ly, "{li + 1}", num_col, 12, li == doc.cur_line)
+
+      # Text rendering (accent heading if line starts with '#')
+      is_hdr = line_str.startsWith("#")
+      tcol = if is_hdr: gfx.col_accent() else: gfx.col_text()
+      if is_hdr:
+        gfx.text_bold_px(ed_x + gutter_w + 16, ly, line_str, tcol, font_px + 2)
+      else:
+        gfx.text_px(ed_x + gutter_w + 16, ly, line_str, tcol, font_px)
+
+      # Caret on active line
+      if li == doc.cur_line and not find_focused:
+        prefix = line_str.charSlice(0, if doc.cur_col <= line_str.charLength: doc.cur_col else: line_str.charLength)
+        cx = ed_x + gutter_w + 16 + gfx.text_width_px(prefix, font_px)
+        gfx.rect(cx, ly - 1, 2, font_px + 4, gfx.col_accent())
+
+      # Click to move cursor
+      if clicked and gfx.hit(mx, my, ed_x + gutter_w, ly - 3, ed_w - gutter_w - 20, line_h):
+        if not (show_find and gfx.hit(mx, my, ed_x + ed_w - 340, ed_y + 10, 320, 44)):
+          doc.cur_line = li
+          doc.cur_col = line_str.charLength
+          find_focused = false
+
+    gfx.clip_reset()
+
+    # Floating Find overlay card (top-right inside editor)
+    if show_find:
+      fx = ed_x + ed_w - 348
+      fy = ed_y + 10
+      fw = 324
+      fh = 44
+      gfx.shadow_rrect(fx, fy, fw, fh, 8, 8, if gfx.is_dark_theme(): 60 else: 26)
+      gfx.rrect(fx, fy, fw, fh, 8, gfx.col_elevated())
+      gfx.rrect_outline(fx, fy, fw, fh, 8, gfx.col_border_strong())
+      if gfx.search_box(fx + 8, fy + 8, 200, 28, find_query, "Find in note...", find_focused, mx, my, clicked):
+        find_focused = true
+      gfx.badge(fx + 216, fy + 11, "{match_count} matches", gfx.col_accent_soft(), gfx.col_accent())
+      if gfx.button(fx + 294, fy + 9, 22, 26, "x", gfx.BTN_GHOST, mx, my, clicked):
+        show_find = false
+        find_focused = false
+
+    # Vertical scrollbar
+    gfx.scrollbar_v(ed_x + ed_w - 12, ed_y + 8, 8, ed_h - 16, doc.lines.length, vis_lines, doc.scroll_y)
+
+    # 5. Native Status Bar
+    zoom_pct = (font_px * 100) / 15
+    left_st = "Ln {doc.cur_line + 1}, Col {doc.cur_col + 1}   |   {doc_total_chars(doc)} characters   |   {status_flash}"
+    right_st = "Zoom {zoom_pct}%   |   UTF-8   |   {gfx.style_name()}   |   {gfx.platform_name()}"
+    gfx.status_bar(h - 28, left_st, right_st)
+
+    gfx.present()
+    frame = frame + 1
+
+    if demo_shot.byteLength > 0 and frame >= 3:
+      gfx.save_bmp(demo_shot)
+      break
+
+    gfx.sleep_ms(16)
+
+  gfx.shutdown()

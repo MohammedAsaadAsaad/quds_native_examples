@@ -9,9 +9,9 @@ use std/env as env
 use std/time as time
 
 const WIN_W = 1280
-const WIN_H = 780
-const TOP_H = 54
-const RAIL_W = 212
+const WIN_H = 820
+const TOP_H = 92
+const RAIL_W = 216
 const HIST_LEN = 60
 
 # Sort columns:
@@ -1009,57 +1009,48 @@ main() -> int:
 
     if need_redraw:
       need_redraw = false
-      sys.clear(ui.COL_BG)
+      sys.clear(sys.host_col_bg())
 
       # =====================================================================
-      # Top Bar (Title, Search Box, Live Self-Footprint Pill)
+      # Native Host HeaderBar (GNOME Adwaita on Linux / Windows 11 Fluent on Windows)
       # =====================================================================
-      sys.rect(0, 0, WIN_W, TOP_H, ui.COL_SIDEBAR)
-      sys.rect(0, TOP_H - 1, WIN_W, 1, ui.COL_BORDER)
+      hdr_act = sys.window_header("Task Manager", "مدير المهام — " + sys.font_name(), mx, my, clicked and not show_run_modal)
+      if hdr_act == 2:
+        break
 
-      ui.draw_app_icon(18, 16)
-      sys.text_bold(50, 17, "Task Manager", ui.COL_TEXT, 1)
-      sys.rrect(162, 16, 88, 22, 4, 0x223344)
-      sys.rrect_outline(162, 16, 88, 22, 4, ui.COL_ACCENT_DIM)
-      sys.text(171, 20, "Quds Native", ui.COL_ACCENT, 0)
+      # =====================================================================
+      # Sub-Toolbar (Host Search Pill + Live Self-Footprint Telemetry Pill)
+      # =====================================================================
+      sys.rect(0, 46, WIN_W, TOP_H - 46, sys.host_col_sidebar())
+      sys.rect(0, TOP_H - 1, WIN_W, 1, sys.host_col_border())
 
-      # Centered Windows 11 Search Pill
-      sx = 310
-      sy = 11
-      sw = 460
-      sh = 32
+      ui.draw_app_icon(18, 58)
+      sys.text_bold(50, 61, "Quds Task Manager", ui.COL_TEXT, 1)
+
+      sx = 236
+      sy = 54
+      sw = 510
+      sh = 30
       s_hov = ui.hit(mx, my, sx, sy, sw, sh)
-      sys.rrect(sx, sy, sw, sh, 6, if search_focused: 0x26262E else: 0x2A2A31)
-      sys.rrect_outline(sx, sy, sw, sh, 6, if search_focused: ui.COL_ACCENT else: (if s_hov: ui.COL_BORDER_LIGHT else: ui.COL_BORDER))
-      if search_focused:
-        sys.rect(sx + 6, sy + sh - 2, sw - 12, 2, ui.COL_ACCENT)
-      ui.draw_search_icon(sx + 12, sy + 9, ui.COL_TEXT_MUTED)
-      if search_query.byteLength > 0:
-        sys.text(sx + 34, sy + 8, search_query + (if search_focused: "|" else: ""), ui.COL_TEXT, 1)
-      else:
-        placeholder = if search_focused: "| Type process name, user, or PID..." else: "Type a name, user, or PID to search"
-        sys.text(sx + 34, sy + 8, placeholder, ui.COL_TEXT_MUTED, 1)
-
-      if clicked:
-        if s_hov and not show_run_modal:
-          search_focused = true
-        else if not s_hov:
-          search_focused = false
+      if sys.search_box(sx, sy, sw, sh, search_query, "Type a name, user, or PID to search", search_focused, mx, my, clicked and not show_run_modal):
+        search_focused = true
+      else if clicked and not s_hov:
+        search_focused = false
 
       # Top-Right Live Self-Metrics Pill
-      pill_s = "Self: " + sys.fmt_mem_kb(sys.self_rss_kb()) + "  |  CPU " + sys.fmt_tenths_pct(sys.self_cpu_tenths()) + "  |  Boot {sys.startup_ms()} ms"
-      pw = sys.text_width(pill_s, 0) + 26
+      pill_s = "Self: " + sys.fmt_mem_kb(sys.self_rss_kb()) + "  |  CPU " + sys.fmt_tenths_pct(sys.self_cpu_tenths()) + "  |  " + sys.style_name()
+      pw = sys.text_width(pill_s, 0) + 28
       px = WIN_W - pw - 16
-      sys.rrect(px, 13, pw, 28, 6, 0x1D2832)
-      sys.rrect_outline(px, 13, pw, 28, 6, ui.COL_ACCENT_DIM)
-      sys.circle_a(px + 12, 27, 4, ui.COL_OK, 255)
-      sys.text(px + 22, 20, pill_s, ui.COL_ACCENT, 0)
+      sys.rrect(px, 55, pw, 28, 7, 0x1D2832)
+      sys.rrect_outline(px, 55, pw, 28, 7, ui.COL_ACCENT_DIM)
+      sys.circle_a(px + 12, 69, 4, ui.COL_OK, 255)
+      sys.text(px + 22, 63, pill_s, sys.host_col_accent(), 0)
 
       # =====================================================================
-      # Left Navigation Rail (All 6 Windows 11 Tabs)
+      # Left Navigation Rail (All 6 Host-Styled Tabs)
       # =====================================================================
-      sys.rect(0, TOP_H, RAIL_W, WIN_H - TOP_H, ui.COL_SIDEBAR)
-      sys.rect(RAIL_W - 1, TOP_H, 1, WIN_H - TOP_H, ui.COL_BORDER)
+      sys.rect(0, TOP_H, RAIL_W, WIN_H - TOP_H, sys.host_col_sidebar())
+      sys.rect(RAIL_W - 1, TOP_H, 1, WIN_H - TOP_H, sys.host_col_border())
 
       nav_labels = ["Processes", "Performance", "App history", "Startup apps", "Users", "Details"]
       var t = 0
@@ -1068,17 +1059,17 @@ main() -> int:
         is_act = active_tab == t
         is_hov = (not show_run_modal) and ui.hit(mx, my, 10, ny, RAIL_W - 20, 38)
         if is_act:
-          sys.rrect(10, ny, RAIL_W - 20, 38, 6, 0x2B2B33)
-          sys.rrect(10, ny + 9, 3, 20, 1, ui.COL_ACCENT)
+          sys.rrect(10, ny, RAIL_W - 20, 38, 7, 0x2B2B33)
+          sys.rrect(10, ny + 9, 3, 20, 2, sys.host_col_accent())
         else if is_hov:
-          sys.rrect(10, ny, RAIL_W - 20, 38, 6, 0x26262C)
+          sys.rrect(10, ny, RAIL_W - 20, 38, 7, 0x26262C)
 
-        ic_col = if is_act: ui.COL_ACCENT else: ui.COL_TEXT_SUB
+        ic_col = if is_act: sys.host_col_accent() else: ui.COL_TEXT_SUB
         ui.draw_nav_icon(t, 24, ny + 11, ic_col)
         if is_act:
-          sys.text_bold(52, ny + 11, nav_labels[t], ui.COL_TEXT, 1)
+          sys.text_bold(52, ny + 12, nav_labels[t], ui.COL_TEXT, 1)
         else:
-          sys.text(52, ny + 11, nav_labels[t], ui.COL_TEXT_SUB, 1)
+          sys.text(52, ny + 12, nav_labels[t], ui.COL_TEXT_SUB, 1)
 
         if clicked and is_hov:
           active_tab = t
@@ -1092,9 +1083,10 @@ main() -> int:
 
       # Sidebar Bottom Live Telemetry Card
       sy_card = WIN_H - 164
-      sys.rrect(12, sy_card, RAIL_W - 24, 148, 6, 0x25252B)
-      sys.rrect_outline(12, sy_card, RAIL_W - 24, 148, 6, ui.COL_BORDER)
-      sys.text_bold(24, sy_card + 10, "System Overview", ui.COL_TEXT, 1)
+      sys.shadow_rrect(12, sy_card, RAIL_W - 24, 148, 8, 5, 36)
+      sys.rrect(12, sy_card, RAIL_W - 24, 148, 8, sys.host_col_surface())
+      sys.rrect_outline(12, sy_card, RAIL_W - 24, 148, 8, sys.host_col_border())
+      sys.text_bold(24, sy_card + 11, "System Overview", ui.COL_TEXT, 1)
 
       cpu_now = sys.cpu_total_tenths()
       mem_tot = sys.mem_total_mb()
@@ -1102,14 +1094,14 @@ main() -> int:
       mem_pct = if mem_tot > 0: (mem_use * 1000) / mem_tot else: 0
 
       sys.text(24, sy_card + 34, "CPU", ui.COL_TEXT_MUTED, 0)
-      sys.text_bold(132, sy_card + 34, sys.fmt_tenths_pct(cpu_now), ui.COL_CPU, 0)
+      sys.text_bold(134, sy_card + 34, sys.fmt_tenths_pct(cpu_now), ui.COL_CPU, 0)
       sys.rrect(24, sy_card + 50, RAIL_W - 48, 6, 3, 0x19191D)
       cw_bar = ((RAIL_W - 48) * cpu_now) / 1000
       if cw_bar > 0:
         sys.rrect(24, sy_card + 50, cw_bar, 6, 3, ui.COL_CPU)
 
       sys.text(24, sy_card + 66, "Memory", ui.COL_TEXT_MUTED, 0)
-      sys.text_bold(132, sy_card + 66, sys.fmt_tenths_pct(mem_pct), ui.COL_MEM, 0)
+      sys.text_bold(134, sy_card + 66, sys.fmt_tenths_pct(mem_pct), ui.COL_MEM, 0)
       sys.rrect(24, sy_card + 82, RAIL_W - 48, 6, 3, 0x19191D)
       mw_bar = ((RAIL_W - 48) * mem_pct) / 1000
       if mw_bar > 0:
@@ -1119,14 +1111,15 @@ main() -> int:
       sys.text(24, sy_card + 118, "Up: " + sys.fmt_uptime(sys.uptime_sec()), ui.COL_TEXT_MUTED, 0)
 
       # =====================================================================
-      # Main Content Container
+      # Main Content Container (with soft elevation shadow)
       # =====================================================================
-      cx = RAIL_W + 10
-      cy = TOP_H + 10
-      cw = WIN_W - RAIL_W - 20
-      ch = WIN_H - TOP_H - 20
-      sys.rrect(cx, cy, cw, ch, 8, ui.COL_SURFACE)
-      sys.rrect_outline(cx, cy, cw, ch, 8, ui.COL_BORDER)
+      cx = RAIL_W + 12
+      cy = TOP_H + 12
+      cw = WIN_W - RAIL_W - 24
+      ch = WIN_H - TOP_H - 24
+      sys.shadow_rrect(cx, cy, cw, ch, 10, 8, 42)
+      sys.rrect(cx, cy, cw, ch, 10, sys.host_col_surface())
+      sys.rrect_outline(cx, cy, cw, ch, 10, sys.host_col_border())
 
       modal_click = clicked and not show_run_modal
 

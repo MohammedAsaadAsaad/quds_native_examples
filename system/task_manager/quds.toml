@@ -1,6 +1,6 @@
 [package]
 name = "quds_taskmgr"
-version = "1.1.0"
+version = "2.0.0"
 entry = "src/main.quds"
 
 [build]
@@ -8,9 +8,8 @@ opt = "release"
 include_dirs = ["native"]
 c_sources = ["native/tm_platform.c"]
 
-[target.linux]
-links = ["X11"]
+[target.linux.dependencies]
+quds_gfx = { path = "../../packages/quds_gfx_linux" }
 
-[target.windows]
-links = ["gdi32", "user32"]
-ldflags = ["-mwindows"]
+[target.windows.dependencies]
+quds_gfx = { path = "../../packages/quds_gfx_windows" }

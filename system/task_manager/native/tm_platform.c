@@ -1276,6 +1276,13 @@ void tm_present(void) {
     }
 }
 
+void tm_telemetry_init(void) {
+    memset(&g_tm, 0, sizeof(g_tm));
+    g_tm.start_ms = tm_now_ms();
+    os_load_static_info();
+    os_refresh();
+}
+
 void tm_mark_first_frame(void) {
     if (!g_tm.first_frame_marked) {
         g_tm.first_frame_ms = tm_now_ms() - g_tm.start_ms;

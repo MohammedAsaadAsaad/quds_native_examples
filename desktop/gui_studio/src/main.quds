@@ -1,307 +1,325 @@
-# Quds Studio — Cross-Platform Native GUI Application
-# Compiles natively to Windows (Win32), Linux (X11), and macOS (Cocoa) with zero external SDK!
+# Quds GUI Studio — Native Vector Canvas & Host-Styled UI Component Studio
+# Powered by the unified `quds_gfx` API (`quds_gfx_linux` Adwaita / `quds_gfx_windows` Windows 11 Fluent)
+# Zero app-level C code, anti-aliased SDF rendering, and host TrueType fonts.
 
-use canvas
-
-extern "C" header "quds_gui.h":
-  qgui_open(width: int, height: int, title: String) -> bool
-  qgui_close() -> void
-  qgui_pixels() -> Ptr<u32>
-  qgui_poll_and_present() -> bool
-  qgui_mouse_x() -> int
-  qgui_mouse_y() -> int
-  qgui_mouse_down() -> bool
-  qgui_mouse_clicked() -> bool
-  qgui_last_key() -> int
-  qgui_is_headless() -> bool
-  qgui_platform_name() -> String
-  qgui_time_ms() -> int
-  qgui_sleep_ms(ms: int) -> void
-  qgui_save_bmp(path: String) -> bool
+use quds_gfx as gfx
+use std/env as env
 
 value class Stroke:
   x0: int
   y0: int
   x1: int
   y1: int
-  radius: int
-  color: u32
+  thickness: int
+  color: int
 
-palette_color(index: int) -> u32:
-  if index == 0: return 0x38BDF8 to u32 # Sky Cyan
-  if index == 1: return 0x34D399 to u32 # Emerald
-  if index == 2: return 0xFBBF24 to u32 # Amber Gold
-  if index == 3: return 0xFB7185 to u32 # Rose
-  if index == 4: return 0xA78BFA to u32 # Violet
-  if index == 5: return 0xF97316 to u32 # Orange
-  if index == 6: return 0xF8FAFC to u32 # Crisp White
-  return 0x0B1220 to u32                # Canvas Eraser
+palette_color(index: int) -> int:
+  if index == 0: return 0x38BDF8 # Sky Cyan
+  if index == 1: return 0x34D399 # Emerald
+  if index == 2: return 0xFBBF24 # Amber Gold
+  if index == 3: return 0xFB7185 # Rose
+  if index == 4: return 0xA78BFA # Violet
+  if index == 5: return 0xF97316 # Orange
+  if index == 6: return 0xF8FAFC # Crisp White
+  return 0x1E293B                # Slate Dark
 
-seed_demo_artwork(mut strokes: List<Stroke>, cx: int, cy: int):
-  # Draw an artistic glowing geometric emblem on the canvas at startup
-  c_cyan = 0x38BDF8 to u32
-  c_gold = 0xFBBF24 to u32
-  c_emerald = 0x34D399 to u32
-  c_violet = 0xA78BFA to u32
+seed_demo_artwork(mut strokes: List<Stroke>, cx: int, cy: int) -> void:
+  c_cyan = 0x38BDF8
+  c_gold = 0xFBBF24
+  c_emerald = 0x34D399
+  c_violet = 0xA78BFA
+  c_rose = 0xFB7185
 
-  # Outer diamond frame
-  strokes.add(Stroke(cx, cy - 120, cx + 120, cy, 4, c_cyan))
-  strokes.add(Stroke(cx + 120, cy, cx, cy + 120, 4, c_cyan))
-  strokes.add(Stroke(cx, cy + 120, cx - 120, cy, 4, c_cyan))
-  strokes.add(Stroke(cx - 120, cy, cx, cy - 120, 4, c_cyan))
+  # Outer rotated diamond (anti-aliased SDF lines)
+  strokes.add(Stroke(cx, cy - 150, cx + 150, cy, 4, c_cyan))
+  strokes.add(Stroke(cx + 150, cy, cx, cy + 150, 4, c_cyan))
+  strokes.add(Stroke(cx, cy + 150, cx - 150, cy, 4, c_cyan))
+  strokes.add(Stroke(cx - 150, cy, cx, cy - 150, 4, c_cyan))
 
-  # Inner rotated square
-  strokes.add(Stroke(cx - 84, cy - 84, cx + 84, cy - 84, 3, c_gold))
-  strokes.add(Stroke(cx + 84, cy - 84, cx + 84, cy + 84, 3, c_gold))
-  strokes.add(Stroke(cx + 84, cy + 84, cx - 84, cy + 84, 3, c_gold))
-  strokes.add(Stroke(cx - 84, cy + 84, cx - 84, cy - 84, 3, c_gold))
+  # Inscribed octagonal star square
+  strokes.add(Stroke(cx - 106, cy - 106, cx + 106, cy - 106, 4, c_gold))
+  strokes.add(Stroke(cx + 106, cy - 106, cx + 106, cy + 106, 4, c_gold))
+  strokes.add(Stroke(cx + 106, cy + 106, cx - 106, cy + 106, 4, c_gold))
+  strokes.add(Stroke(cx - 106, cy + 106, cx - 106, cy - 106, 4, c_gold))
 
-  # Inner star diagonals
-  strokes.add(Stroke(cx - 50, cy - 50, cx + 50, cy + 50, 3, c_emerald))
-  strokes.add(Stroke(cx + 50, cy - 50, cx - 50, cy + 50, 3, c_emerald))
-  strokes.add(Stroke(cx, cy, cx, cy, 18, c_violet))
+  # Inner emerald diamond
+  strokes.add(Stroke(cx, cy - 78, cx + 78, cy, 3, c_emerald))
+  strokes.add(Stroke(cx + 78, cy, cx, cy + 78, 3, c_emerald))
+  strokes.add(Stroke(cx, cy + 78, cx - 78, cy, 3, c_emerald))
+  strokes.add(Stroke(cx - 78, cy, cx, cy - 78, 3, c_emerald))
 
-get_fb_ptr() -> Ptr<u32>:
-  unsafe:
-    return qgui_pixels()
+  # Diagonal rays
+  strokes.add(Stroke(cx - 60, cy - 60, cx + 60, cy + 60, 2, c_rose))
+  strokes.add(Stroke(cx + 60, cy - 60, cx - 60, cy + 60, 2, c_rose))
+  strokes.add(Stroke(cx, cy, cx, cy, 24, c_violet))
 
 main():
-  win_w = 900
-  win_h = 600
+  var demo_shot = ""
+  var start_light = false
+  var ai = 1
+  argc = env.arg_count()
+  while ai < argc:
+    a = env.arg(ai)
+    if a == "--demo-shot" and ai + 1 < argc:
+      demo_shot = env.arg(ai + 1)
+      ai = ai + 2
+    else if a == "--light":
+      start_light = true
+      ai = ai + 1
+    else:
+      ai = ai + 1
 
-  var opened = false
-  unsafe:
-    opened = qgui_open(win_w, win_h, "Quds Studio - Native Cross-Platform GUI")
-  if not opened:
-    panic "Failed to initialize Quds GUI window"
+  if not gfx.init_window("Quds GUI Studio", 1180, 740):
+    panic "Failed to initialize Quds GUI Studio"
 
-  var fb: Ptr<u32> = get_fb_ptr()
-  var headless = false
-  unsafe:
-    headless = qgui_is_headless()
+  gfx.set_dark_theme(not start_light)
 
-  c = Canvas(fb, win_w, win_h)
-
-  # Layout geometry
-  header_h = 56
-  sidebar_w = 240
-  pad = 16
-  board = Rect(sidebar_w + pad, header_h + pad, win_w - sidebar_w - pad * 2, win_h - header_h - pad * 2)
-
-  # Interactive UI button rects
-  btn_minus = Rect(20, 152, 60, 40)
-  btn_plus = Rect(90, 152, 60, 40)
-  btn_reset = Rect(160, 152, 60, 40)
-
-  btn_sz_s = Rect(20, 266, 60, 36)
-  btn_sz_m = Rect(90, 266, 60, 36)
-  btn_sz_l = Rect(160, 266, 60, 36)
-
-  btn_clear = Rect(20, 468, 200, 40)
-  btn_save = Rect(20, 520, 200, 40)
-
-  # Application state
-  var counter = 42
-  var brush_size = 6
+  var active_tool = 0 # 0 = Vector Brush, 1 = Geometry, 2 = Inspector
+  var brush_size = 5
   var color_idx = 0
-  var status_msg = "READY - DRAW ON CANVAS"
-  var strokes: List<Stroke> = []
-  seed_demo_artwork(strokes, board.x + board.w ~/ 2, board.y + board.h ~/ 2)
+  var show_grid = true
+  var show_guides = true
+  var show_glow = true
+  var opacity_pct = 86
+  var counter = 42
+  var search_q = ""
+  var search_focused = false
+  var status_msg = "Ready — Draw with anti-aliased SDF strokes or test native widgets"
 
+  var strokes: List<Stroke> = []
+  var seeded = false
   var was_drawing = false
   var last_dx = 0
   var last_dy = 0
   var frame = 0
 
-  while true:
-    var running = false
-    var mx = 0
-    var my = 0
-    var mdown = false
-    var mclick = false
-    var key = 0
-    unsafe:
-      running = qgui_poll_and_present()
-      mx = qgui_mouse_x()
-      my = qgui_mouse_y()
-      mdown = qgui_mouse_down()
-      mclick = qgui_mouse_clicked()
-      key = qgui_last_key()
+  while gfx.is_running():
+    gfx.poll_events()
 
-    if not running:
-      break
-    if key == 27: # ESC
-      break
-    if key == 43: # '+'
-      counter += 1
-    if key == 45: # '-'
-      counter -= 1
-    if key == 114: # 'r'
-      counter = 0
-      status_msg = "COUNTER RESET"
-    if key == 99: # 'c'
-      strokes = []
-      status_msg = "CANVAS CLEARED"
-    if key == 115: # 's'
-      var saved = false
-      unsafe:
-        saved = qgui_save_bmp("quds_studio_capture.bmp")
-      if saved:
-        status_msg = "SAVED BMP SNAPSHOT"
+    w = gfx.width()
+    h = gfx.height()
+    mx = gfx.mouse_x()
+    my = gfx.mouse_y()
+    mdown = gfx.mouse_down()
+    clicked = gfx.mouse_clicked()
 
-    # Handle UI button clicks
-    if mclick:
-      if btn_minus.contains(mx, my):
-        counter -= 1
-        status_msg = "COUNTER DECREMENTED"
-      else if btn_plus.contains(mx, my):
-        counter += 1
-        status_msg = "COUNTER INCREMENTED"
-      else if btn_reset.contains(mx, my):
-        counter = 0
-        status_msg = "COUNTER RESET"
-      else if btn_sz_s.contains(mx, my):
-        brush_size = 3
-        status_msg = "BRUSH: SMALL"
-      else if btn_sz_m.contains(mx, my):
-        brush_size = 6
-        status_msg = "BRUSH: MEDIUM"
-      else if btn_sz_l.contains(mx, my):
-        brush_size = 12
-        status_msg = "BRUSH: LARGE"
-      else if btn_clear.contains(mx, my):
-        strokes = []
-        status_msg = "CANVAS CLEARED"
-      else if btn_save.contains(mx, my):
-        var saved = false
-        unsafe:
-          saved = qgui_save_bmp("quds_studio_capture.bmp")
-        if saved:
-          status_msg = "SAVED BMP SNAPSHOT"
-      else:
-        for i in 0..<8:
-          col_i = i % 4
-          row_i = i ~/ 4
-          sw = Rect(20 + col_i * 52, 354 + row_i * 46, 42, 36)
-          if sw.contains(mx, my):
-            color_idx = i
-            status_msg = "COLOR UPDATED"
+    sidebar_w = 276
+    board_x = sidebar_w + 18
+    board_y = 62
+    board_w = w - sidebar_w - 36
+    board_h = h - board_y - 42
 
-    # Handle freehand drawing on canvas
-    if mdown and board.contains(mx, my):
-      col = palette_color(color_idx)
-      if was_drawing:
-        strokes.add(Stroke(last_dx, last_dy, mx, my, brush_size, col))
-      else:
-        strokes.add(Stroke(mx, my, mx, my, brush_size, col))
-      last_dx = mx
-      last_dy = my
-      was_drawing = true
-      status_msg = "DRAWING..."
+    if not seeded:
+      seed_demo_artwork(strokes, board_x + board_w / 2, board_y + board_h / 2)
+      seeded = true
+
+    # Handle keyboard input
+    var k = gfx.poll_key()
+    while k != 0:
+      if k == gfx.KEY_ESC:
+        search_focused = false
+      else if search_focused and k == gfx.KEY_BACKSPACE and search_q.charLength > 0:
+        search_q = search_q.charSlice(0, search_q.charLength - 1)
+      else if k == gfx.KEY_CTRL_Z and strokes.length > 0:
+        strokes.pop()
+        status_msg = "Undo stroke"
+      k = gfx.poll_key()
+
+    var txt = gfx.poll_text()
+    while txt.byteLength > 0:
+      if search_focused:
+        search_q = search_q + txt
+      txt = gfx.poll_text()
+
+    # Canvas freehand drawing
+    in_canvas = gfx.hit(mx, my, board_x + 12, board_y + 52, board_w - 24, board_h - 64)
+    if mdown and in_canvas:
+      if not was_drawing:
+        strokes.add(Stroke(mx, my, mx, my, brush_size, palette_color(color_idx)))
+        last_dx = mx
+        last_dy = my
+        was_drawing = true
+      else if mx != last_dx or my != last_dy:
+        strokes.add(Stroke(last_dx, last_dy, mx, my, brush_size, palette_color(color_idx)))
+        last_dx = mx
+        last_dy = my
+      status_msg = "Drawing ({mx}, {my}) · {strokes.length} strokes"
     else:
       was_drawing = false
 
-    # =====================================================================
-    # Render Frame (100% Pure Native Quds)
-    # =====================================================================
-    # 1. Background
-    fill_gradient_v(c, 0, 0, win_w, win_h, 0x0F172A to u32, 0x111827 to u32)
+    # ---- Render Frame ----
+    gfx.clear(gfx.col_bg())
 
-    # 2. Top Header Bar
-    fill_rect(c, 0, 0, win_w, header_h, 0x1E293B to u32)
-    fill_rect(c, 0, header_h - 2, win_w, 2, 0x38BDF8 to u32)
-    fill_circle(c, 28, 28, 10, 0x38BDF8 to u32)
-    fill_circle(c, 28, 28, 5, 0x0F172A to u32)
-    draw_text(c, 50, 19, "QUDS STUDIO", 3, 0xF8FAFC to u32)
-    draw_text(c, 285, 22, "NATIVE C11 GUI", 2, 0x94A3B8 to u32)
-
-    # Target badge on right of header (live OS backend)
-    var badge_txt = "NATIVE"
-    unsafe:
-      badge_txt = qgui_platform_name()
-    badge_w = 240
-    badge_x = win_w - badge_w - 16
-    fill_rounded_rect(c, badge_x, 12, badge_w, 32, 6, 0x0F172A to u32)
-    draw_rect_border(c, badge_x, 12, badge_w, 32, 1, 0x334155 to u32)
-    badge_tw = text_width(badge_txt, 2)
-    draw_text(c, badge_x + (badge_w - badge_tw) ~/ 2, 21, badge_txt, 2, 0x34D399 to u32)
-
-    # 3. Left Sidebar
-    fill_rect(c, 0, header_h, sidebar_w, win_h - header_h, 0x162032 to u32)
-    fill_rect(c, sidebar_w - 1, header_h, 1, win_h - header_h, 0x334155 to u32)
-
-    # Counter Card
-    draw_text(c, 20, 74, "COUNTER", 2, 0x94A3B8 to u32)
-    fill_rounded_rect(c, 20, 96, 200, 46, 8, 0x0F172A to u32)
-    draw_rect_border(c, 20, 96, 200, 46, 1, 0x334155 to u32)
-    cnt_txt = "{counter}"
-    cnt_tw = text_width(cnt_txt, 3)
-    draw_text(c, 20 + (200 - cnt_tw) ~/ 2, 108, cnt_txt, 3, 0x38BDF8 to u32)
-
-    draw_button(c, btn_minus, "-", btn_minus.contains(mx, my), false, 0xFB7185 to u32)
-    draw_button(c, btn_plus, "+", btn_plus.contains(mx, my), false, 0x34D399 to u32)
-    draw_button(c, btn_reset, "RST", btn_reset.contains(mx, my), false, 0xFBBF24 to u32)
-
-    # Brush Size Section
-    draw_text(c, 20, 234, "BRUSH SIZE", 2, 0x94A3B8 to u32)
-    draw_button(c, btn_sz_s, "S", btn_sz_s.contains(mx, my), brush_size == 3, 0x38BDF8 to u32)
-    draw_button(c, btn_sz_m, "M", btn_sz_m.contains(mx, my), brush_size == 6, 0x38BDF8 to u32)
-    draw_button(c, btn_sz_l, "L", btn_sz_l.contains(mx, my), brush_size == 12, 0x38BDF8 to u32)
-
-    # Color Palette Section
-    draw_text(c, 20, 326, "PALETTE", 2, 0x94A3B8 to u32)
-    for i in 0..<8:
-      col_i = i % 4
-      row_i = i ~/ 4
-      sw = Rect(20 + col_i * 52, 354 + row_i * 46, 42, 36)
-      draw_swatch(c, sw, palette_color(i), i == color_idx, sw.contains(mx, my))
-
-    # Action Buttons
-    draw_button(c, btn_clear, "CLEAR CANVAS", btn_clear.contains(mx, my), false, 0xFB7185 to u32)
-    draw_button(c, btn_save, "SAVE BMP", btn_save.contains(mx, my), false, 0x34D399 to u32)
-
-    # 4. Drawing Canvas Area
-    fill_rounded_rect(c, board.x, board.y, board.w, board.h, 10, 0x0B1220 to u32)
-    draw_rect_border(c, board.x, board.y, board.w, board.h, 2, 0x334155 to u32)
-
-    # Subtle dot grid inside canvas
-    var gy = board.y + 24
-    while gy < board.y + board.h - 16:
-      var gx = board.x + 24
-      while gx < board.x + board.w - 16:
-        put_pixel(c, gx, gy, 0x1E293B to u32)
-        gx += 24
-      gy += 24
-
-    # Replay all user strokes
-    for s in strokes:
-      draw_thick_line(c, s.x0, s.y0, s.x1, s.y1, s.radius, s.color)
-
-    # Canvas caption & status bar inside canvas footer
-    fill_rect(c, board.x + 2, board.y + board.h - 32, board.w - 4, 30, 0x131C2E to u32)
-    draw_text(c, board.x + 14, board.y + board.h - 23, status_msg, 2, 0x94A3B8 to u32)
-    stroke_info = "STROKES: {strokes.length}"
-    si_w = text_width(stroke_info, 2)
-    draw_text(c, board.x + board.w - si_w - 14, board.y + board.h - 23, stroke_info, 2, 0x38BDF8 to u32)
-
-    # Brush preview cursor when hovering over canvas
-    if board.contains(mx, my):
-      fill_circle(c, mx, my, brush_size, palette_color(color_idx))
-
-    frame += 1
-
-    # In headless environments (CI / no display server), render one full frame,
-    # export BMP preview, and exit cleanly.
-    if headless:
-      var ok = false
-      unsafe:
-        ok = qgui_save_bmp("quds_studio_preview.bmp")
-      if ok:
-        print "Headless mode: rendered frame saved to quds_studio_preview.bmp"
+    # 1. Host-Native HeaderBar / TitleBar
+    hdr = gfx.window_header("Quds GUI Studio", "ستوديو قدس الرسومي — " + gfx.font_name(), mx, my, clicked)
+    if hdr == 2:
       break
 
-    unsafe:
-      qgui_sleep_ms(16)
+    # 2. Native Sidebar Panel
+    gfx.rect(0, 46, sidebar_w, h - 74, gfx.col_sidebar())
+    gfx.divider_v(sidebar_w, 46, h - 74)
 
-  unsafe:
-    qgui_close()
+    # Search Box at top of sidebar
+    if gfx.search_box(14, 58, sidebar_w - 28, 32, search_q, "Filter components...", search_focused, mx, my, clicked):
+      search_focused = true
+
+    # Navigation Modes (uses host-native GNOME pill vs Win11 left accent bar!)
+    gfx.text_bold_px(16, 102, "WORKSPACE", gfx.col_text_muted(), 11)
+    if gfx.nav_item(12, 120, sidebar_w - 24, 34, "Vector Canvas", active_tool == 0, mx, my, clicked):
+      active_tool = 0
+    if gfx.nav_item(12, 158, sidebar_w - 24, 34, "Geometry Lab", active_tool == 1, mx, my, clicked):
+      active_tool = 1
+    if gfx.nav_item(12, 196, sidebar_w - 24, 34, "Host Inspector", active_tool == 2, mx, my, clicked):
+      active_tool = 2
+
+    gfx.divider_h(14, 240, sidebar_w - 28)
+
+    # Brush & Color Palette Card
+    gfx.text_bold_px(16, 252, "BRUSH & PALETTE", gfx.col_text_muted(), 11)
+    if gfx.button(14, 272, 58, 28, "S (3)", if brush_size == 3: gfx.BTN_PRIMARY else: gfx.BTN_SECONDARY, mx, my, clicked):
+      brush_size = 3
+    if gfx.button(78, 272, 58, 28, "M (5)", if brush_size == 5: gfx.BTN_PRIMARY else: gfx.BTN_SECONDARY, mx, my, clicked):
+      brush_size = 5
+    if gfx.button(142, 272, 58, 28, "L (9)", if brush_size == 9: gfx.BTN_PRIMARY else: gfx.BTN_SECONDARY, mx, my, clicked):
+      brush_size = 9
+    if gfx.button(206, 272, 56, 28, "XL", if brush_size == 14: gfx.BTN_PRIMARY else: gfx.BTN_SECONDARY, mx, my, clicked):
+      brush_size = 14
+
+    # 8 Color Swatches (anti-aliased circles with outer selection ring)
+    for ci in 0..<8:
+      col_r = ci % 4
+      row_r = ci / 4
+      scx = 34 + col_r * 64
+      scy = 324 + row_r * 38
+      cc = palette_color(ci)
+      if ci == color_idx:
+        gfx.ring_a(scx, scy, 15, 2, gfx.col_accent(), 255)
+      gfx.circle(scx, scy, 11, cc)
+      if clicked and gfx.hit(mx, my, scx - 15, scy - 15, 30, 30):
+        color_idx = ci
+
+    gfx.divider_h(14, 392, sidebar_w - 28)
+
+    # Native Host Controls Section (Toggle Switches, Checkboxes, Progress & Counter)
+    gfx.text_bold_px(16, 404, "NATIVE CONTROLS", gfx.col_text_muted(), 11)
+    if gfx.toggle_switch(16, 426, show_grid, "Snap Grid Overlay", mx, my, clicked):
+      show_grid = not show_grid
+    if gfx.toggle_switch(16, 458, show_glow, "Ambient Vector Glow", mx, my, clicked):
+      show_glow = not show_glow
+    if gfx.checkbox(16, 492, show_guides, "Center Symmetry Guides", mx, my, clicked):
+      show_guides = not show_guides
+
+    gfx.text_px(16, 526, "Stroke Density: {opacity_pct}%", gfx.col_text_sub(), 12)
+    gfx.progress_bar(16, 546, sidebar_w - 32, 8, opacity_pct, gfx.col_accent())
+
+    # Interactive Counter Bar
+    if gfx.button(16, 568, 42, 30, "-", gfx.BTN_SECONDARY, mx, my, clicked):
+      counter = counter - 1
+      if opacity_pct > 10: opacity_pct = opacity_pct - 5
+    gfx.rrect(64, 568, 96, 30, 6, gfx.col_input())
+    gfx.rrect_outline(64, 568, 96, 30, 6, gfx.col_border())
+    gfx.draw_text_centered_px(64, 576, 96, "Count: {counter}", gfx.col_text(), 12, true)
+    if gfx.button(166, 568, 42, 30, "+", gfx.BTN_SECONDARY, mx, my, clicked):
+      counter = counter + 1
+      if opacity_pct < 100: opacity_pct = opacity_pct + 5
+    if gfx.button(214, 568, 48, 30, "0", gfx.BTN_GHOST, mx, my, clicked):
+      counter = 0
+
+    # Bottom Action Buttons
+    if gfx.button(14, h - 118, 120, 34, "Undo", gfx.BTN_SECONDARY, mx, my, clicked):
+      if strokes.length > 0:
+        strokes.pop()
+    if gfx.button(142, h - 118, 120, 34, "Clear Canvas", gfx.BTN_DANGER, mx, my, clicked):
+      strokes.clear()
+      status_msg = "Canvas cleared"
+    if gfx.button(14, h - 76, sidebar_w - 28, 34, "Export Snapshot (BMP)", gfx.BTN_PRIMARY, mx, my, clicked):
+      if gfx.save_bmp("quds_studio_snapshot.bmp"):
+        status_msg = "Saved quds_studio_snapshot.bmp"
+
+    # 3. Main Canvas Card (with soft shadow, header badges, and anti-aliased artwork)
+    gfx.card(board_x, board_y, board_w, board_h, "Interactive Vector Studio — لوحة الرسم المتجهية", "Anti-Aliased SDF Lines & Circles · {strokes.length} vector primitives", false)
+
+    # Top-right host badges inside canvas card header
+    b1_txt = gfx.style_name()
+    b1_w = gfx.text_width_px(b1_txt, 11) + 22
+    b2_w = gfx.text_width_px("SDF AA", 11) + 20
+    bx_right = board_x + board_w - 16
+    gfx.badge(bx_right - b2_w, board_y + 14, "SDF AA", gfx.col_elevated(), gfx.col_ok())
+    gfx.badge(bx_right - b2_w - 8 - b1_w, board_y + 14, b1_txt, gfx.col_accent_soft(), gfx.col_accent())
+
+    # Inner dark studio canvas surface
+    cv_x = board_x + 14
+    cv_y = board_y + 58
+    cv_w = board_w - 28
+    cv_h = board_h - 154
+    cv_bg_top = if gfx.is_dark_theme(): 0x111622 else: 0x151B28
+    cv_bg_bot = if gfx.is_dark_theme(): 0x0B0F18 else: 0x0F1522
+    gfx.rrect_grad_v(cv_x, cv_y, cv_w, cv_h, 8, cv_bg_top, cv_bg_bot)
+    gfx.rrect_outline(cv_x, cv_y, cv_w, cv_h, 8, gfx.col_border())
+
+    gfx.clip_set(cv_x + 2, cv_y + 2, cv_w - 4, cv_h - 4)
+
+    # Subtle grid
+    if show_grid:
+      var gx = cv_x + 32
+      while gx < cv_x + cv_w:
+        gfx.rect_a(gx, cv_y, 1, cv_h, 0x94A3B8, 18)
+        gx = gx + 32
+      var gy = cv_y + 32
+      while gy < cv_y + cv_h:
+        gfx.rect_a(cv_x, gy, cv_w, 1, 0x94A3B8, 18)
+        gy = gy + 32
+
+    # Symmetry axes
+    mid_x = cv_x + cv_w / 2
+    mid_y = cv_y + cv_h / 2
+    if show_guides:
+      gfx.rect_a(mid_x, cv_y, 1, cv_h, 0x38BDF8, 36)
+      gfx.rect_a(cv_x, mid_y, cv_w, 1, 0x38BDF8, 36)
+      gfx.ring_a(mid_x, mid_y, 150, 1, 0x38BDF8, 44)
+      gfx.ring_a(mid_x, mid_y, 106, 1, 0xFBBF24, 36)
+
+    # Soft ambient bloom behind center emblem
+    if show_glow:
+      gfx.circle_a(mid_x, mid_y, 130, 0x38BDF8, 18)
+      gfx.circle_a(mid_x, mid_y, 70, 0xA78BFA, 28)
+
+    # Render all anti-aliased strokes
+    for si in 0..<strokes.length:
+      st = strokes[si]
+      if st.x0 == st.x1 and st.y0 == st.y1:
+        if show_glow:
+          gfx.circle_a(st.x0, st.y0, st.thickness + 8, st.color, 52)
+        gfx.circle(st.x0, st.y0, st.thickness, st.color)
+      else:
+        if show_glow:
+          gfx.line_a(st.x0, st.y0, st.x1, st.y1, st.color, st.thickness + 5, 42)
+        gfx.line(st.x0, st.y0, st.x1, st.y1, st.color, st.thickness)
+
+    # Arabic & English vector typography overlay inside canvas
+    gfx.text_bold_px(cv_x + 18, cv_y + 14, "قدس · محرك رسوميات أصيل", 0xE2E8F0, 16)
+    gfx.text_px(cv_x + 18, cv_y + 36, "Zero-GC Native Rendering · Same Quds Source on Linux & Windows", 0x94A3B8, 12)
+    gfx.clip_reset()
+
+    # Bottom 3 Host Telemetry Stat Cards inside main panel
+    sc_y = cv_y + cv_h + 12
+    sc_h = 74
+    sc_gap = 12
+    sc_w = (cv_w - sc_gap * 2) / 3
+    gfx.stat_card(cv_x, sc_y, sc_w, sc_h, "Host Graphics Backend", gfx.style_name(), gfx.platform_name(), gfx.col_accent())
+    gfx.stat_card(cv_x + sc_w + sc_gap, sc_y, sc_w, sc_h, "Active TrueType Font", gfx.font_name(), "Arabic + BiDi Enabled", gfx.col_ok())
+    gfx.stat_card(cv_x + (sc_w + sc_gap) * 2, sc_y, sc_w, sc_h, "Vector Primitives", "{strokes.length} shapes", "SDF Anti-Aliased · 60 FPS", 0xA78BFA)
+
+    # 4. Native Status Bar
+    gfx.status_bar(h - 28, status_msg, "{w}x{h}   |   {gfx.style_name()}   |   {gfx.font_name()}")
+
+    gfx.present()
+    frame = frame + 1
+
+    if demo_shot.byteLength > 0 and frame >= 3:
+      gfx.save_bmp(demo_shot)
+      break
+
+    gfx.sleep_ms(16)
+
+  gfx.shutdown()

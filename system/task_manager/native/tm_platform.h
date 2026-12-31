@@ -58,6 +58,7 @@ int64_t tm_text_width(QudsString text, int64_t scale);
 /* =========================================================================
  * Live OS Telemetry (Linux /proc + /sys, Windows Win32/Toolhelp32)
  * ========================================================================= */
+void tm_telemetry_init(void);
 void tm_refresh(void);
 
 /* CPU */

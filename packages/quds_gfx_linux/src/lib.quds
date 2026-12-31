@@ -1,0 +1,793 @@
+# Quds Graphics Linux (quds_gfx_linux)
+# Dedicated Native Linux Graphics & Host-Styled UI Package (X11 + FreeType2 + Fontconfig + GNOME Adwaita)
+# Shares 100% identical public API with quds_gfx_windows.
+
+extern "C" header "quds_gfx_linux.h":
+  qgfx_init(title: String, width: int, height: int) -> bool
+  qgfx_shutdown() -> void
+  qgfx_is_running() -> bool
+  qgfx_poll_events() -> void
+  qgfx_present() -> void
+  qgfx_sleep_ms(ms: int) -> void
+  qgfx_save_bmp(path: String) -> bool
+  qgfx_set_title(title: String) -> void
+  qgfx_set_window_dark(dark: bool) -> void
+
+  qgfx_width() -> int
+  qgfx_height() -> int
+  qgfx_mouse_x() -> int
+  qgfx_mouse_y() -> int
+  qgfx_mouse_down() -> bool
+  qgfx_mouse_clicked() -> bool
+  qgfx_mouse_double_clicked() -> bool
+  qgfx_mouse_right_clicked() -> bool
+  qgfx_wheel_delta() -> int
+  qgfx_poll_key() -> int
+  qgfx_poll_text() -> String
+  qgfx_key_ctrl() -> bool
+  qgfx_key_shift() -> bool
+  qgfx_key_down(code: int) -> bool
+  qgfx_has_input_event() -> bool
+
+  qgfx_clipboard_get() -> String
+  qgfx_clipboard_set(text: String) -> bool
+
+  qgfx_platform_name() -> String
+  qgfx_style_name() -> String
+  qgfx_font_name() -> String
+  qgfx_mono_font_name() -> String
+
+  qgfx_framebuffer() -> Ptr<u32>
+  qgfx_time_us() -> int
+
+  qgfx_clear(rgb: int) -> void
+  qgfx_px(x: int, y: int, rgb: int) -> void
+  qgfx_rect(x: int, y: int, w: int, h: int, rgb: int) -> void
+  qgfx_rect_a(x: int, y: int, w: int, h: int, rgb: int, alpha: int) -> void
+  qgfx_rect_outline(x: int, y: int, w: int, h: int, rgb: int) -> void
+  qgfx_grad_v(x: int, y: int, w: int, h: int, top_rgb: int, bot_rgb: int) -> void
+  qgfx_grad_h(x: int, y: int, w: int, h: int, left_rgb: int, right_rgb: int) -> void
+  qgfx_rrect(x: int, y: int, w: int, h: int, r: int, rgb: int) -> void
+  qgfx_rrect_a(x: int, y: int, w: int, h: int, r: int, rgb: int, alpha: int) -> void
+  qgfx_rrect_grad_v(x: int, y: int, w: int, h: int, r: int, top_rgb: int, bot_rgb: int) -> void
+  qgfx_rrect_outline(x: int, y: int, w: int, h: int, r: int, rgb: int) -> void
+  qgfx_shadow_rrect(x: int, y: int, w: int, h: int, r: int, spread: int, alpha: int) -> void
+  qgfx_line(x0: int, y0: int, x1: int, y1: int, rgb: int, thickness: int) -> void
+  qgfx_line_a(x0: int, y0: int, x1: int, y1: int, rgb: int, thickness: int, alpha: int) -> void
+  qgfx_circle(cx: int, cy: int, r: int, rgb: int) -> void
+  qgfx_circle_a(cx: int, cy: int, r: int, rgb: int, alpha: int) -> void
+  qgfx_ring_a(cx: int, cy: int, r: int, thickness: int, rgb: int, alpha: int) -> void
+  qgfx_area_column(x: int, y_top: int, y_bot: int, rgb: int, top_alpha: int, bot_alpha: int) -> void
+  qgfx_clip_set(x: int, y: int, w: int, h: int) -> void
+  qgfx_clip_reset() -> void
+
+  qgfx_text_px(x: int, y: int, text: String, rgb: int, px_size: int) -> void
+  qgfx_text_bold_px(x: int, y: int, text: String, rgb: int, px_size: int) -> void
+  qgfx_text_width_px(text: String, px_size: int) -> int
+  qgfx_code_text_px(x: int, y: int, text: String, rgb: int, px_size: int) -> void
+  qgfx_code_text_bold_px(x: int, y: int, text: String, rgb: int, px_size: int) -> void
+  qgfx_code_text_width_px(text: String, px_size: int) -> int
+
+# =========================================================================
+# Key & Control Constants (Unified API)
+# =========================================================================
+public const KEY_BACKSPACE  = 8
+public const KEY_TAB        = 9
+public const KEY_ENTER      = 13
+public const KEY_ESC        = 27
+public const KEY_UP         = 1001
+public const KEY_DOWN       = 1002
+public const KEY_PGUP       = 1003
+public const KEY_PGDN       = 1004
+public const KEY_LEFT       = 1005
+public const KEY_RIGHT      = 1006
+public const KEY_HOME       = 1007
+public const KEY_END        = 1008
+public const KEY_F2         = 1010
+public const KEY_F5         = 1011
+public const KEY_DEL        = 1012
+public const KEY_CTRL_A     = 2097
+public const KEY_CTRL_C     = 2099
+public const KEY_CTRL_F     = 2102
+public const KEY_CTRL_G     = 2103
+public const KEY_CTRL_N     = 2110
+public const KEY_CTRL_O     = 2111
+public const KEY_CTRL_S     = 2115
+public const KEY_CTRL_T     = 2116
+public const KEY_CTRL_V     = 2118
+public const KEY_CTRL_W     = 2119
+public const KEY_CTRL_X     = 2120
+public const KEY_CTRL_Y     = 2121
+public const KEY_CTRL_Z     = 2122
+public const KEY_CTRL_PLUS  = 2130
+public const KEY_CTRL_MINUS = 2131
+
+public const BTN_SECONDARY = 0
+public const BTN_PRIMARY   = 1
+public const BTN_GHOST     = 2
+public const BTN_DANGER    = 3
+
+# =========================================================================
+# Host Linux GNOME Adwaita Theme Tokens (Dark & Light)
+# =========================================================================
+static var g_dark_theme: bool = true
+
+public set_dark_theme(dark: bool) -> void:
+  g_dark_theme = dark
+  unsafe:
+    qgfx_set_window_dark(dark)
+
+public is_dark_theme() -> bool:
+  return g_dark_theme
+
+public col_bg() -> int:
+  return if g_dark_theme: 0x1E1E1E else: 0xFAFAFA
+
+public col_titlebar() -> int:
+  return if g_dark_theme: 0x242424 else: 0xEBEBEB
+
+public col_sidebar() -> int:
+  return if g_dark_theme: 0x242424 else: 0xF2F2F2
+
+public col_surface() -> int:
+  return if g_dark_theme: 0x2A2A2A else: 0xFFFFFF
+
+public col_surface_alt() -> int:
+  return if g_dark_theme: 0x252525 else: 0xF6F6F6
+
+public col_elevated() -> int:
+  return if g_dark_theme: 0x353535 else: 0xECECEC
+
+public col_input() -> int:
+  return if g_dark_theme: 0x303030 else: 0xFFFFFF
+
+public col_hover() -> int:
+  return if g_dark_theme: 0x3E3E3E else: 0xE2E2E2
+
+public col_select() -> int:
+  return if g_dark_theme: 0x23446B else: 0xD6E7FB
+
+public col_border() -> int:
+  return if g_dark_theme: 0x3B3B3B else: 0xD6D6D6
+
+public col_border_strong() -> int:
+  return if g_dark_theme: 0x525252 else: 0xBDBDBD
+
+public col_text() -> int:
+  return if g_dark_theme: 0xF6F5F4 else: 0x242424
+
+public col_text_sub() -> int:
+  return if g_dark_theme: 0xC0BFBC else: 0x5E5C64
+
+public col_text_muted() -> int:
+  return if g_dark_theme: 0x8A8A8E else: 0x77767B
+
+public col_accent() -> int:
+  return if g_dark_theme: 0x3584E4 else: 0x1C71D8
+
+public col_accent_hover() -> int:
+  return if g_dark_theme: 0x4E9AEE else: 0x3584E4
+
+public col_accent_fg() -> int:
+  return 0xFFFFFF
+
+public col_accent_soft() -> int:
+  return if g_dark_theme: 0x1F3B5C else: 0xDCEBFA
+
+public col_ok() -> int:
+  return if g_dark_theme: 0x33D17A else: 0x26A269
+
+public col_warn() -> int:
+  return if g_dark_theme: 0xF6D32D else: 0xE5A50A
+
+public col_danger() -> int:
+  return if g_dark_theme: 0xE01B24 else: 0xC01C28
+
+# =========================================================================
+# Window, Input, Clipboard & Host Info Wrappers
+# =========================================================================
+public init_window(title: String, w: int, h: int) -> bool:
+  var ok = false
+  unsafe:
+    ok = qgfx_init(title, w, h)
+  return ok
+
+public shutdown() -> void:
+  unsafe:
+    qgfx_shutdown()
+
+public is_running() -> bool:
+  var r = false
+  unsafe:
+    r = qgfx_is_running()
+  return r
+
+public poll_events() -> void:
+  unsafe:
+    qgfx_poll_events()
+
+public present() -> void:
+  unsafe:
+    qgfx_present()
+
+public sleep_ms(ms: int) -> void:
+  unsafe:
+    qgfx_sleep_ms(ms)
+
+public save_bmp(path: String) -> bool:
+  var ok = false
+  unsafe:
+    ok = qgfx_save_bmp(path)
+  return ok
+
+public set_title(title: String) -> void:
+  unsafe:
+    qgfx_set_title(title)
+
+public width() -> int:
+  var v = 0
+  unsafe:
+    v = qgfx_width()
+  return v
+
+public height() -> int:
+  var v = 0
+  unsafe:
+    v = qgfx_height()
+  return v
+
+public mouse_x() -> int:
+  var v = 0
+  unsafe:
+    v = qgfx_mouse_x()
+  return v
+
+public mouse_y() -> int:
+  var v = 0
+  unsafe:
+    v = qgfx_mouse_y()
+  return v
+
+public mouse_down() -> bool:
+  var v = false
+  unsafe:
+    v = qgfx_mouse_down()
+  return v
+
+public mouse_clicked() -> bool:
+  var v = false
+  unsafe:
+    v = qgfx_mouse_clicked()
+  return v
+
+public mouse_double_clicked() -> bool:
+  var v = false
+  unsafe:
+    v = qgfx_mouse_double_clicked()
+  return v
+
+public mouse_right_clicked() -> bool:
+  var v = false
+  unsafe:
+    v = qgfx_mouse_right_clicked()
+  return v
+
+public wheel_delta() -> int:
+  var v = 0
+  unsafe:
+    v = qgfx_wheel_delta()
+  return v
+
+public poll_key() -> int:
+  var v = 0
+  unsafe:
+    v = qgfx_poll_key()
+  return v
+
+public poll_text() -> String:
+  var s = ""
+  unsafe:
+    s = qgfx_poll_text()
+  return s
+
+public key_ctrl() -> bool:
+  var v = false
+  unsafe:
+    v = qgfx_key_ctrl()
+  return v
+
+public key_shift() -> bool:
+  var v = false
+  unsafe:
+    v = qgfx_key_shift()
+  return v
+
+public key_down(code: int) -> bool:
+  var v = false
+  unsafe:
+    v = qgfx_key_down(code)
+  return v
+
+public has_input_event() -> bool:
+  var v = false
+  unsafe:
+    v = qgfx_has_input_event()
+  return v
+
+public clipboard_get() -> String:
+  var s = ""
+  unsafe:
+    s = qgfx_clipboard_get()
+  return s
+
+public clipboard_set(s: String) -> bool:
+  var ok = false
+  unsafe:
+    ok = qgfx_clipboard_set(s)
+  return ok
+
+public platform_name() -> String:
+  var s = ""
+  unsafe:
+    s = qgfx_platform_name()
+  return s
+
+public style_name() -> String:
+  var s = ""
+  unsafe:
+    s = qgfx_style_name()
+  return s
+
+public font_name() -> String:
+  var s = ""
+  unsafe:
+    s = qgfx_font_name()
+  return s
+
+public mono_font_name() -> String:
+  var s = ""
+  unsafe:
+    s = qgfx_mono_font_name()
+  return s
+
+public framebuffer() -> Ptr<u32>:
+  unsafe:
+    return qgfx_framebuffer()
+
+public time_us() -> int:
+  var v = 0
+  unsafe:
+    v = qgfx_time_us()
+  return v
+
+# =========================================================================
+# Anti-Aliased Graphics Primitives
+# =========================================================================
+public clear(rgb: int) -> void:
+  unsafe:
+    qgfx_clear(rgb)
+
+public px(x: int, y: int, rgb: int) -> void:
+  unsafe:
+    qgfx_px(x, y, rgb)
+
+public rect(x: int, y: int, w: int, h: int, rgb: int) -> void:
+  unsafe:
+    qgfx_rect(x, y, w, h, rgb)
+
+public rect_a(x: int, y: int, w: int, h: int, rgb: int, alpha: int) -> void:
+  unsafe:
+    qgfx_rect_a(x, y, w, h, rgb, alpha)
+
+public rect_outline(x: int, y: int, w: int, h: int, rgb: int) -> void:
+  unsafe:
+    qgfx_rect_outline(x, y, w, h, rgb)
+
+public grad_v(x: int, y: int, w: int, h: int, top_rgb: int, bot_rgb: int) -> void:
+  unsafe:
+    qgfx_grad_v(x, y, w, h, top_rgb, bot_rgb)
+
+public grad_h(x: int, y: int, w: int, h: int, left_rgb: int, right_rgb: int) -> void:
+  unsafe:
+    qgfx_grad_h(x, y, w, h, left_rgb, right_rgb)
+
+public rrect(x: int, y: int, w: int, h: int, r: int, rgb: int) -> void:
+  unsafe:
+    qgfx_rrect(x, y, w, h, r, rgb)
+
+public rrect_a(x: int, y: int, w: int, h: int, r: int, rgb: int, alpha: int) -> void:
+  unsafe:
+    qgfx_rrect_a(x, y, w, h, r, rgb, alpha)
+
+public rrect_grad_v(x: int, y: int, w: int, h: int, r: int, top_rgb: int, bot_rgb: int) -> void:
+  unsafe:
+    qgfx_rrect_grad_v(x, y, w, h, r, top_rgb, bot_rgb)
+
+public rrect_outline(x: int, y: int, w: int, h: int, r: int, rgb: int) -> void:
+  unsafe:
+    qgfx_rrect_outline(x, y, w, h, r, rgb)
+
+public shadow_rrect(x: int, y: int, w: int, h: int, r: int, spread: int, alpha: int) -> void:
+  unsafe:
+    qgfx_shadow_rrect(x, y, w, h, r, spread, alpha)
+
+public line(x0: int, y0: int, x1: int, y1: int, rgb: int, thickness: int) -> void:
+  unsafe:
+    qgfx_line(x0, y0, x1, y1, rgb, thickness)
+
+public line_a(x0: int, y0: int, x1: int, y1: int, rgb: int, thickness: int, alpha: int) -> void:
+  unsafe:
+    qgfx_line_a(x0, y0, x1, y1, rgb, thickness, alpha)
+
+public circle(cx: int, cy: int, r: int, rgb: int) -> void:
+  unsafe:
+    qgfx_circle(cx, cy, r, rgb)
+
+public circle_a(cx: int, cy: int, r: int, rgb: int, alpha: int) -> void:
+  unsafe:
+    qgfx_circle_a(cx, cy, r, rgb, alpha)
+
+public ring_a(cx: int, cy: int, r: int, thickness: int, rgb: int, alpha: int) -> void:
+  unsafe:
+    qgfx_ring_a(cx, cy, r, thickness, rgb, alpha)
+
+public area_column(x: int, y_top: int, y_bot: int, rgb: int, top_alpha: int, bot_alpha: int) -> void:
+  unsafe:
+    qgfx_area_column(x, y_top, y_bot, rgb, top_alpha, bot_alpha)
+
+public clip_set(x: int, y: int, w: int, h: int) -> void:
+  unsafe:
+    qgfx_clip_set(x, y, w, h)
+
+public clip_reset() -> void:
+  unsafe:
+    qgfx_clip_reset()
+
+# =========================================================================
+# Professional TrueType Typography
+# =========================================================================
+public text_px(x: int, y: int, s: String, rgb: int, px_size: int) -> void:
+  unsafe:
+    qgfx_text_px(x, y, s, rgb, px_size)
+
+public text_bold_px(x: int, y: int, s: String, rgb: int, px_size: int) -> void:
+  unsafe:
+    qgfx_text_bold_px(x, y, s, rgb, px_size)
+
+public text_width_px(s: String, px_size: int) -> int:
+  var w = 0
+  unsafe:
+    w = qgfx_text_width_px(s, px_size)
+  return w
+
+public code_text_px(x: int, y: int, s: String, rgb: int, px_size: int) -> void:
+  unsafe:
+    qgfx_code_text_px(x, y, s, rgb, px_size)
+
+public code_text_bold_px(x: int, y: int, s: String, rgb: int, px_size: int) -> void:
+  unsafe:
+    qgfx_code_text_bold_px(x, y, s, rgb, px_size)
+
+public code_text_width_px(s: String, px_size: int) -> int:
+  var w = 0
+  unsafe:
+    w = qgfx_code_text_width_px(s, px_size)
+  return w
+
+scale_to_px(scale: int) -> int:
+  if scale <= 1: return 14
+  if scale == 2: return 22
+  return 30
+
+public text(x: int, y: int, s: String, rgb: int, scale: int) -> void:
+  text_px(x, y, s, rgb, scale_to_px(scale))
+
+public text_bold(x: int, y: int, s: String, rgb: int, scale: int) -> void:
+  text_bold_px(x, y, s, rgb, scale_to_px(scale))
+
+public text_width(s: String, scale: int) -> int:
+  return text_width_px(s, scale_to_px(scale))
+
+public code_text(x: int, y: int, s: String, rgb: int, scale: int) -> void:
+  code_text_px(x, y, s, rgb, scale_to_px(scale))
+
+public code_text_bold(x: int, y: int, s: String, rgb: int, scale: int) -> void:
+  code_text_bold_px(x, y, s, rgb, scale_to_px(scale))
+
+public code_text_width(s: String, scale: int) -> int:
+  return code_text_width_px(s, scale_to_px(scale))
+
+public draw_text_right_px(right_x: int, y: int, s: String, rgb: int, px_size: int, bold: bool) -> void:
+  w = text_width_px(s, px_size)
+  if bold:
+    bw = (w * 105) / 100 + 2
+    text_bold_px(right_x - bw, y, s, rgb, px_size)
+  else:
+    text_px(right_x - w, y, s, rgb, px_size)
+
+public draw_text_centered_px(x: int, y: int, w: int, s: String, rgb: int, px_size: int, bold: bool) -> void:
+  tw = text_width_px(s, px_size)
+  if bold:
+    bw = (tw * 107) / 100
+    text_bold_px(x + (w - bw) / 2, y, s, rgb, px_size)
+  else:
+    text_px(x + (w - tw) / 2, y, s, rgb, px_size)
+
+public truncate_text_px(s: String, max_px: int, px_size: int) -> String:
+  if max_px <= 18:
+    return "..."
+  if text_width_px(s, px_size) <= max_px:
+    return s
+  n = s.charLength
+  if n <= 2:
+    return s
+  var cut = n - 1
+  while cut > 1:
+    cand = s.charSlice(0, cut) + "..."
+    if text_width_px(cand, px_size) <= max_px:
+      return cand
+    cut = cut - 1
+  return "..."
+
+# =========================================================================
+# Host-Styled Linux GNOME Adwaita UI Components
+# =========================================================================
+public hit(mx: int, my: int, x: int, y: int, w: int, h: int) -> bool:
+  return mx >= x and mx < (x + w) and my >= y and my < (y + h)
+
+public divider_h(x: int, y: int, w: int) -> void:
+  rect(x, y, w, 1, col_border())
+
+public divider_v(x: int, y: int, h: int) -> void:
+  rect(x, y, 1, h, col_border())
+
+# Authentic GNOME Adwaita HeaderBar (46px): centered title/subtitle, circular pill window buttons
+# Returns: 0 = none, 1 = theme toggled, 2 = close clicked
+public window_header(title: String, subtitle: String, mx: int, my: int, clicked: bool) -> int:
+  w = width()
+  hh = 46
+  if g_dark_theme:
+    grad_v(0, 0, w, hh, 0x292929, 0x242424)
+  else:
+    grad_v(0, 0, w, hh, 0xF5F5F5, 0xEAEAEA)
+  rect(0, hh - 1, w, 1, col_border())
+
+  # Left host badge pill
+  badge_txt = "Linux · Adwaita"
+  bw = text_width_px(badge_txt, 11) + 32
+  rrect(12, 11, bw, 24, 12, col_elevated())
+  rrect_outline(12, 11, bw, 24, 12, col_border())
+  circle(24, 23, 4, col_accent())
+  text_px(34, 16, badge_txt, col_text_sub(), 11)
+
+  # Centered GNOME title & subtitle
+  if subtitle.byteLength > 0:
+    draw_text_centered_px(0, 7, w, title, col_text(), 14, true)
+    draw_text_centered_px(0, 25, w, subtitle, col_text_muted(), 11, false)
+  else:
+    draw_text_centered_px(0, 14, w, title, col_text(), 15, true)
+
+  # Theme switch pill button (left of window buttons)
+  t_lbl = if g_dark_theme: "Light" else: "Dark"
+  tw = text_width_px(t_lbl, 12) + 24
+  tx = w - 122 - tw
+  var action = 0
+  t_hov = hit(mx, my, tx, 10, tw, 26)
+  rrect(tx, 10, tw, 26, 13, if t_hov: col_hover() else: col_elevated())
+  rrect_outline(tx, 10, tw, 26, 13, col_border())
+  draw_text_centered_px(tx, 16, tw, t_lbl, col_text(), 12, false)
+  if t_hov and clicked:
+    set_dark_theme(not g_dark_theme)
+    action = 1
+
+  # GNOME Adwaita circular window controls (min, max, close)
+  cx_min = w - 92
+  cx_max = w - 58
+  cx_cls = w - 24
+  cy = 23
+
+  min_hov = hit(mx, my, cx_min - 12, cy - 12, 24, 24)
+  circle(cx_min, cy, 12, if min_hov: col_hover() else: col_elevated())
+  rect(cx_min - 4, cy + 2, 9, 2, col_text_sub())
+
+  max_hov = hit(mx, my, cx_max - 12, cy - 12, 24, 24)
+  circle(cx_max, cy, 12, if max_hov: col_hover() else: col_elevated())
+  rrect_outline(cx_max - 4, cy - 4, 9, 9, 1, col_text_sub())
+
+  cls_hov = hit(mx, my, cx_cls - 12, cy - 12, 24, 24)
+  circle(cx_cls, cy, 12, if cls_hov: col_danger() else: col_elevated())
+  xcol = if cls_hov: 0xFFFFFF else: col_text_sub()
+  line(cx_cls - 4, cy - 4, cx_cls + 4, cy + 4, xcol, 2)
+  line(cx_cls + 4, cy - 4, cx_cls - 4, cy + 4, xcol, 2)
+  if cls_hov and clicked:
+    action = 2
+
+  return action
+
+public button(x: int, y: int, w: int, h: int, label: String, variant: int, mx: int, my: int, clicked: bool) -> bool:
+  hov = hit(mx, my, x, y, w, h)
+  r = 7
+  var bg = col_elevated()
+  var bdr = col_border()
+  var fg = col_text()
+  if variant == BTN_PRIMARY:
+    bg = if hov: col_accent_hover() else: col_accent()
+    bdr = bg
+    fg = col_accent_fg()
+    rrect_grad_v(x, y, w, h, r, bg, if g_dark_theme: 0x2671CC else: 0x1762BD)
+  else if variant == BTN_DANGER:
+    bg = if hov: 0xF03840 else: col_danger()
+    bdr = bg
+    fg = 0xFFFFFF
+    rrect(x, y, w, h, r, bg)
+  else if variant == BTN_GHOST:
+    if hov:
+      rrect(x, y, w, h, r, col_hover())
+  else:
+    bg = if hov: col_hover() else: col_elevated()
+    rrect(x, y, w, h, r, bg)
+    rrect_outline(x, y, w, h, r, if hov: col_border_strong() else: bdr)
+
+  px_sz = if h >= 34: 13 else: 12
+  draw_text_centered_px(x, y + (h - px_sz) / 2 - 1, w, label, fg, px_sz, variant == BTN_PRIMARY or variant == BTN_DANGER)
+  return hov and clicked
+
+# Adwaita rounded pill navigation item
+public nav_item(x: int, y: int, w: int, h: int, label: String, active: bool, mx: int, my: int, clicked: bool) -> bool:
+  hov = hit(mx, my, x, y, w, h)
+  if active:
+    rrect(x, y, w, h, 8, col_accent_soft())
+    circle(x + 14, y + h / 2, 4, col_accent())
+    text_bold_px(x + 26, y + (h - 13) / 2 - 1, label, col_text(), 13)
+  else:
+    if hov:
+      rrect(x, y, w, h, 8, col_hover())
+    circle(x + 14, y + h / 2, 3, col_text_muted())
+    text_px(x + 26, y + (h - 13) / 2 - 1, label, col_text_sub(), 13)
+  return hov and clicked
+
+# Adwaita pill Toggle Switch
+public toggle_switch(x: int, y: int, checked: bool, label: String, mx: int, my: int, clicked: bool) -> bool:
+  sw = 44
+  sh = 24
+  tw = text_width_px(label, 13)
+  hov = hit(mx, my, x, y, sw + 12 + tw, sh)
+  track = if checked: col_accent() else: (if hov: col_hover() else: col_elevated())
+  rrect(x, y, sw, sh, 12, track)
+  if not checked:
+    rrect_outline(x, y, sw, sh, 12, col_border_strong())
+  kx = if checked: x + sw - 12 else: x + 12
+  circle_a(kx, y + 13, 9, 0x000000, 45)
+  circle(kx, y + 12, 9, 0xFFFFFF)
+  if label.byteLength > 0:
+    text_px(x + sw + 10, y + 4, label, col_text(), 13)
+  return hov and clicked
+
+public checkbox(x: int, y: int, checked: bool, label: String, mx: int, my: int, clicked: bool) -> bool:
+  sz = 18
+  tw = text_width_px(label, 13)
+  hov = hit(mx, my, x, y, sz + 10 + tw, sz + 4)
+  if checked:
+    rrect(x, y + 2, sz, sz, 5, col_accent())
+    line(x + 4, y + 11, x + 7, y + 15, 0xFFFFFF, 2)
+    line(x + 7, y + 15, x + 14, y + 7, 0xFFFFFF, 2)
+  else:
+    rrect(x, y + 2, sz, sz, 5, if hov: col_hover() else: col_input())
+    rrect_outline(x, y + 2, sz, sz, 5, if hov: col_accent() else: col_border_strong())
+  if label.byteLength > 0:
+    text_px(x + sz + 9, y + 3, label, col_text(), 13)
+  return hov and clicked
+
+public search_box(x: int, y: int, w: int, h: int, val: String, placeholder: String, focused: bool, mx: int, my: int, clicked: bool) -> bool:
+  hov = hit(mx, my, x, y, w, h)
+  rrect(x, y, w, h, h / 2, col_input())
+  bdr = if focused: col_accent() else: (if hov: col_border_strong() else: col_border())
+  rrect_outline(x, y, w, h, h / 2, bdr)
+  # Magnifier icon
+  ring_a(x + 16, y + h / 2 - 1, 5, 2, col_text_muted(), 230)
+  line(x + 20, y + h / 2 + 3, x + 24, y + h / 2 + 7, col_text_muted(), 2)
+  clip_set(x + 28, y + 2, w - 38, h - 4)
+  if val.byteLength > 0:
+    text_px(x + 30, y + (h - 13) / 2 - 1, val, col_text(), 13)
+    if focused:
+      cx = x + 31 + text_width_px(val, 13)
+      rect(cx, y + 6, 2, h - 12, col_accent())
+  else:
+    text_px(x + 30, y + (h - 13) / 2 - 1, placeholder, col_text_muted(), 13)
+  clip_reset()
+  return hov and clicked
+
+public card(x: int, y: int, w: int, h: int, title: String, subtitle: String, is_rtl: bool) -> void:
+  shadow_rrect(x, y, w, h, 10, 8, if g_dark_theme: 48 else: 22)
+  rrect(x, y, w, h, 10, col_surface())
+  rrect_outline(x, y, w, h, 10, col_border())
+  if title.byteLength > 0:
+    if is_rtl:
+      draw_text_right_px(x + w - 16, y + 12, title, col_text(), 14, true)
+      if subtitle.byteLength > 0:
+        draw_text_right_px(x + w - 16, y + 31, subtitle, col_text_muted(), 11, false)
+    else:
+      text_bold_px(x + 16, y + 12, title, col_text(), 14)
+      if subtitle.byteLength > 0:
+        text_px(x + 16, y + 31, subtitle, col_text_muted(), 11)
+    sep_y = if subtitle.byteLength > 0: y + 48 else: y + 36
+    rect(x + 14, sep_y, w - 28, 1, col_border())
+
+public stat_card(x: int, y: int, w: int, h: int, label: String, val: String, sub: String, accent_col: int) -> void:
+  shadow_rrect(x, y, w, h, 10, 6, if g_dark_theme: 40 else: 18)
+  rrect(x, y, w, h, 10, col_surface())
+  rrect_outline(x, y, w, h, 10, col_border())
+  rrect(x + 12, y + 12, 4, h - 24, 2, accent_col)
+  clip_set(x + 22, y + 4, w - 30, h - 8)
+  text_px(x + 24, y + 9, label, col_text_muted(), 11)
+  fit_val = truncate_text_px(val, w - 42, 16)
+  text_bold_px(x + 24, y + 25, fit_val, col_text(), 16)
+  if sub.byteLength > 0:
+    text_px(x + 24, y + h - 20, sub, col_text_sub(), 11)
+  clip_reset()
+
+public progress_bar(x: int, y: int, w: int, h: int, pct: int, fill_col: int) -> void:
+  var p = pct
+  if p < 0: p = 0
+  if p > 100: p = 100
+  r = h / 2
+  rrect(x, y, w, h, r, col_elevated())
+  var fw = (w * p) / 100
+  if fw > 0:
+    if fw < h: fw = h
+    rrect(x, y, fw, h, r, fill_col)
+
+public badge(x: int, y: int, label: String, bg_col: int, fg_col: int) -> int:
+  bw = text_width_px(label, 11) + 16
+  rrect(x, y, bw, 22, 11, bg_col)
+  draw_text_centered_px(x, y + 4, bw, label, fg_col, 11, true)
+  return bw
+
+public tab_item(x: int, y: int, w: int, h: int, label: String, active: bool, dirty: bool, mx: int, my: int, clicked: bool) -> bool:
+  hov = hit(mx, my, x, y, w, h)
+  if active:
+    rrect(x, y, w, h, 8, col_surface())
+    rrect_outline(x, y, w, h, 8, col_border())
+    rrect(x + 12, y + h - 3, w - 24, 3, 2, col_accent())
+  else if hov:
+    rrect(x, y, w, h, 8, col_hover())
+  var tx = x + 12
+  if dirty:
+    circle(x + 14, y + h / 2, 3, col_accent())
+    tx = x + 23
+  lbl = truncate_text_px(label, w - (tx - x) - 10, 12)
+  if active:
+    text_bold_px(tx, y + (h - 12) / 2 - 1, lbl, col_text(), 12)
+  else:
+    text_px(tx, y + (h - 12) / 2 - 1, lbl, col_text_sub(), 12)
+  return hov and clicked
+
+public menu_item(x: int, y: int, w: int, h: int, label: String, active: bool, mx: int, my: int, clicked: bool) -> bool:
+  hov = hit(mx, my, x, y, w, h)
+  if active or hov:
+    rrect(x, y, w, h, 6, if active: col_accent_soft() else: col_hover())
+  draw_text_centered_px(x, y + (h - 12) / 2 - 1, w, label, col_text(), 12, active)
+  return hov and clicked
+
+public scrollbar_v(x: int, y: int, w: int, h: int, total_items: int, visible_items: int, scroll_pos: int) -> void:
+  if total_items <= visible_items or total_items <= 0 or h <= 16:
+    return
+  rrect(x, y, w, h, w / 2, col_surface_alt())
+  var th = (h * visible_items) / total_items
+  if th < 26: th = 26
+  if th > h: th = h
+  max_s = total_items - visible_items
+  var sp = scroll_pos
+  if sp < 0: sp = 0
+  if sp > max_s: sp = max_s
+  ty = y + ((h - th) * sp) / max_s
+  rrect(x + 1, ty, w - 2, th, (w - 2) / 2, col_border_strong())
+
+public status_bar(y: int, left_text: String, right_text: String) -> void:
+  w = width()
+  h = 28
+  rect(0, y, w, h, col_titlebar())
+  rect(0, y, w, 1, col_border())
+  text_px(14, y + 7, left_text, col_text_sub(), 11)
+  if right_text.byteLength > 0:
+    draw_text_right_px(w - 14, y + 7, right_text, col_text_muted(), 11, false)

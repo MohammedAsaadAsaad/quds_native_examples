@@ -1,0 +1,13 @@
+[package]
+name = "quds_notepad"
+version = "1.0.0"
+entry = "src/main.quds"
+
+[build]
+opt = "release"
+
+[target.linux.dependencies]
+quds_gfx = { path = "../../packages/quds_gfx_linux" }
+
+[target.windows.dependencies]
+quds_gfx = { path = "../../packages/quds_gfx_windows" }

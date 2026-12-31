@@ -1,0 +1,9 @@
+[package]
+name = "quds_gfx_linux"
+version = "1.0.0"
+lib = "src/lib.quds"
+
+[build]
+include_dirs = ["native", "/usr/include/freetype2"]
+c_sources = ["native/quds_gfx_linux.c"]
+links = ["X11", "freetype", "fontconfig", "m"]

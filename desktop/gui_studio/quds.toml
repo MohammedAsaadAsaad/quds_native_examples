@@ -1,11 +1,13 @@
 [package]
 name = "quds_studio"
-version = "0.1.0"
+version = "2.0.0"
 entry = "src/main.quds"
 
 [build]
 opt = "release"
-include_dirs = ["native"]
-c_sources = ["native/quds_gui.c"]
-# Linux X11 link library (on Windows replace with gdi32 + user32; on macOS use -framework Cocoa)
-links = ["X11"]
+
+[target.linux.dependencies]
+quds_gfx = { path = "../../packages/quds_gfx_linux" }
+
+[target.windows.dependencies]
+quds_gfx = { path = "../../packages/quds_gfx_windows" }

@@ -13,15 +13,16 @@
 ### 🖥️ أدوات النظام (`system/`)
 | التطبيق | الوصف | الحجم التنفيذي |
 |---|---|---|
-| [`system/task_manager`](system/task_manager) | **مدير المهام (Quds Task Manager)** — تطبيق رسومي متكامل بـ 6 تبويبات (العمليات، الأداء مع رسوم 60 ثانية حية، سجل التطبيقات، تطبيقات البدء، المستخدمون، التفاصيل) يعمل على Linux و Windows | **179 KB** (Linux) / **358 KB** (Win64) |
+| [`system/task_manager`](system/task_manager) | **مدير المهام (Quds Task Manager)** — تطبيق رسومي متكامل بـ 6 تبويبات مبني فوق `quds_gfx_linux` (Adwaita) و `quds_gfx_windows` (Windows 11 Fluent) مع خطوط TrueType أصلية ورسوم SDF ناعمة وإحصائيات حية | **187 KB** (Linux) / **459 KB** (Win64) |
 
 ### 🎨 تطبيقات سطح المكتب (`desktop/`)
 | التطبيق | الوصف | الحجم التنفيذي |
 |---|---|---|
+| [`desktop/notepad`](desktop/notepad) | **مفكرة قدس (Quds Notepad)** — محرر نصوص متعدد التبويبات (**0 سطر C في التطبيق**) يدعم العربية والبحث الفوري والتكبير والوضعين الداكن والفاتح فوق `quds_gfx_linux` و `quds_gfx_windows` بنفس الشيفرة 100% | **107 KB** (Linux) / **211 KB** (Win64) |
+| [`desktop/gui_studio`](desktop/gui_studio) | **ستوديو قدس الرسومي (Quds GUI Studio)** — لوحة رسم متجهي بـ SDF ومكوّنات أصلية (**0 سطر C في التطبيق**) تتكيّف تلقائياً مع GNOME Adwaita على Linux و Windows 11 Fluent على Windows | **95 KB** (Linux) / **204 KB** (Win64) |
 | [`desktop/quds_code`](desktop/quds_code) | **محرر الشيفرة (QudsCode IDE)** — محرر شيفرة رسومي متكامل **100% بلغة قدس (0 سطر C في التطبيق)** مع متصفح ملفات `std/fs`، تلوين شيفرة فوري، خط أحادي العرض من النظام، تراجع/إعادة عبر `sealed EditOp`، بحث فوري، خريطة مصغّرة، حافظة النظام، وتغيير حجم ديناميكي | **159 KB** (Linux) / **243 KB** (Win64) |
 | [`desktop/file_explorer`](desktop/file_explorer) | **مستعرض الملفات (Quds File Explorer)** — مستعرض ملفات ثنائي اللغة (عربي RTL / إنجليزي LTR) بخطوط النظام المستضيف، أصول مدمجة عبر `embed_bytes`/`embed_text`، شرائح `Slice<u8>`، وبناء متعدد المنصات بأمر واحد | **~295 KB** (Linux) / **~429 KB** (Win64) |
 | [`desktop/ui_showcase`](desktop/ui_showcase) | **استعراض حزمة `quds_ui`** — تطبيق ثنائي اللغة مكتوب **100% بلغة قدس بدون أي ملف C** يعتمد على حزمة `packages/quds_ui` ويترجم لـ Linux و Windows بأمر واحد | **55 KB** (Linux) / **148 KB** (Win64) |
-| [`desktop/gui_studio`](desktop/gui_studio) | **Quds Studio GUI** — تطبيق رسومي متعدد المنصات يعمل مباشرة على X11 و Win32 GDI و Cocoa بدون أي SDK خارجي | **55 KB** (Linux) / **138 KB** (Win64) |
 
 ### 🌐 الشبكات والخوادم (`network/`)
 | التطبيق | الوصف | الحجم التنفيذي |
@@ -37,6 +38,8 @@
 ### 📦 الحزم المشتركة (`packages/`)
 | الحزمة | الوصف |
 |---|---|
+| [`packages/quds_gfx_linux`](packages/quds_gfx_linux) | **حزمة الرسوميات والواجهات الأصلية لـ Linux** — X11 + FreeType2 + Fontconfig + تشكيل عربي/BiDi + رسوم SDF مصقولة + مكوّنات **GNOME Adwaita** (داكن وفاتح) بواجهة `quds_gfx` الموحّدة |
+| [`packages/quds_gfx_windows`](packages/quds_gfx_windows) | **حزمة الرسوميات والواجهات الأصلية لـ Windows** — Win32 + DWM + خطوط TrueType أصلية + تشكيل عربي/BiDi + رسوم SDF مصقولة + مكوّنات **Windows 11 Fluent** (داكن وفاتح) بنفس واجهة `quds_gfx` الموحّدة 100% |
 | [`packages/quds_db`](packages/quds_db) | محرك قاعدة بيانات مدمجة **100% بلغة قدس (0 سطر C)** بصفحات ثنائية (`4096 B`)، سجل معاملات `WAL` مع تحقق `CRC32` بدون Heap (`@noalloc`)، استرداد أعطال، ضغط ذري (`checkpoint`)، وأمان خيوط عبر `Mutex.lock/unlock` |
 | [`packages/quds_ui`](packages/quds_ui) | حزمة واجهات رسومية متعددة المنصات (X11/FreeType + Win32/GDI + خطوط النظام + تشكيل عربي/BiDi + عناصر Fluent Dark) مع توريث تلقائي لمكتبات المنصة عبر `[target.linux]` و `[target.windows]` |
 | [`packages/quds_kit`](packages/quds_kit) | حزمة قابلة لإعادة الاستخدام (`hash`, `http`, `text`) توضّح نظام الوحدات (`use ... as ...`) والتصدير الصريح (`public`) |
