@@ -3,14 +3,14 @@
 # while performing all rendering, lighting, particles, physics, and simulation in pure Quds.
 
 use quds_ui as ui
-use math2d as m
-use renderer as gfx
-use physics as phys
-use camera as cam
-use particles as fx
-use pathfinding as nav
-use proj3d as p3d
-use audio_synth as synth
+public use math2d as m
+public use renderer as gfx
+public use physics as phys
+public use camera as cam
+public use particles as fx
+public use pathfinding as nav
+public use proj3d as p3d
+public use audio_synth as synth
 
 public const KEY_W: int     = 119
 public const KEY_A: int     = 97

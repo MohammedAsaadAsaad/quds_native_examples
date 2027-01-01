@@ -9,10 +9,10 @@ use math3d as m3
 const PI: double = 3.141592653589793
 
 # Reusing the exact same GLSL ES 3.00 shaders shared with Android!
-const PBR_VERT_SRC: String = embed_text("../../../mobile/quds_android_demo/shaders/pbr_es3.vert")
-const PBR_FRAG_SRC: String = embed_text("../../../mobile/quds_android_demo/shaders/pbr_es3.frag")
-const SKY_VERT_SRC: String = embed_text("../../../mobile/quds_android_demo/shaders/sky_es3.vert")
-const SKY_FRAG_SRC: String = embed_text("../../../mobile/quds_android_demo/shaders/sky_es3.frag")
+const PBR_VERT_SRC: String = embed_text("shaders/pbr_es3.vert")
+const PBR_FRAG_SRC: String = embed_text("shaders/pbr_es3.frag")
+const SKY_VERT_SRC: String = embed_text("shaders/sky_es3.vert")
+const SKY_FRAG_SRC: String = embed_text("shaders/sky_es3.frag")
 
 static var g_pbr_prog: i32 = 0 to i32
 static var g_sky_prog: i32 = 0 to i32

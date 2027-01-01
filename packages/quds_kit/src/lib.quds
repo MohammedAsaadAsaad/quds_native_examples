@@ -2,9 +2,9 @@
 # Re-exports hash, http, and text submodules.
 # Unused functions and submodules are automatically eliminated by Quds Tree Shaking.
 
-use hash
-use http
-use text
+public use hash
+public use http
+public use text
 
 # Deliberately heavy unused package helper to verify compile-time Tree Shaking:
 quds_kit_unused_heavy_checksum_table(seed: int) -> int:

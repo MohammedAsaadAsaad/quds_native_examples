@@ -10,10 +10,10 @@ use math3d as m3
 const PI: double = 3.141592653589793
 
 # Embedded GLSL ES 3.00 shaders (compiled directly into libqudsapp.so)
-const PBR_VERT_SRC: String = embed_text("../shaders/pbr_es3.vert")
-const PBR_FRAG_SRC: String = embed_text("../shaders/pbr_es3.frag")
-const SKY_VERT_SRC: String = embed_text("../shaders/sky_es3.vert")
-const SKY_FRAG_SRC: String = embed_text("../shaders/sky_es3.frag")
+const PBR_VERT_SRC: String = embed_text("shaders/pbr_es3.vert")
+const PBR_FRAG_SRC: String = embed_text("shaders/pbr_es3.frag")
+const SKY_VERT_SRC: String = embed_text("shaders/sky_es3.vert")
+const SKY_FRAG_SRC: String = embed_text("shaders/sky_es3.frag")
 
 # GPU resources & interactive scene state (static, zero-GC overhead)
 static var g_pbr_prog: u32 = 0 to u32
